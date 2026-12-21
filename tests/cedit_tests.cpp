@@ -192,6 +192,9 @@ void settingsTest(const fs::path &root) {
           !parseFontList("'Font' Extra") && !parseFontList("Font, ") && !parseFontList("Font,,monospace"),
           "empty font override and invalid font lists");
   CommandBindings bindings;
+  bindings.load({});
+  require(bindings.issues().empty() && bindings.shortcut(CMD_FILE_SYMBOLS) &&
+          bindings.shortcut(CMD_TOGGLE_FOLD), "default editor commands have distinct shortcuts");
   bindings.load(settings.shortcuts);
   require(bindings.shortcut(CMD_QUICK_OPEN) == (FL_CTRL | 'k'), "custom binding");
   require(bindings.shortcut(CMD_PREFERENCES) == (FL_CTRL | ','), "settings have a keyboard entry point");
@@ -282,7 +285,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
                             "struct Widget { int field; };\n"
                             "enum Token { Constant };\n"
                             "int process(Widget widget) { return widget.field + Constant + LOCAL_LIMIT; }\n"
-                            "int invoke() { return process(Widget{}); }\n";
+                            "int invoke() {\n  /* unmatched { in a comment */\n  return process(Widget{});\n}\n";
   fixture.analysis.analyze({1, 1, file, SourceLanguage::Cpp, text});
   for (const auto &result : fixture.wait(1, 1)) {
     if (result.hasStyles) {
@@ -298,7 +301,19 @@ void languageTest(const fs::path &root, bool serverAvailable) {
               hasStyle("field", Member, text.find("return widget")) &&
               hasStyle("Constant", EnumConstant, text.find("return widget")) &&
               hasStyle("LOCAL_LIMIT", Macro) && hasStyle("LOCAL_LIMIT", Macro, text.find("return widget")) &&
-              hasStyle("+", Punctuation), "semantic roles in C++ declarations and function bodies");
+               hasStyle("+", Punctuation), "semantic roles in C++ declarations and function bodies");
+      const auto body = text.find('{', text.find("int invoke"));
+      const auto close = text.rfind('}');
+      require(std::find(result.structure.brackets.begin(), result.structure.brackets.end(),
+                        std::pair{static_cast<int>(body), static_cast<int>(close)}) !=
+                  result.structure.brackets.end(), "bracket matching ignores braces in comments");
+      require(std::any_of(result.structure.folds.begin(), result.structure.folds.end(), [&](const auto &fold) {
+        return fold.header == static_cast<int>(text.find("int invoke")) &&
+               fold.begin == static_cast<int>(body + 2) && fold.end == static_cast<int>(close);
+      }), "fold spans hide complete interior lines");
+      require(std::any_of(result.structure.symbols.begin(), result.structure.symbols.end(), [](const auto &symbol) {
+        return symbol.name == "invoke" && symbol.line > 0 && symbol.column > 0;
+      }), "libclang returns a source location for file symbol navigation");
       continue;
     }
     if (!serverAvailable) {
@@ -312,6 +327,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
     require(errors == 1, "clangd honored the compile database, macro and project include");
     require(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const auto &diag) {
       return diag.line == 5 && diag.col == static_cast<int>(expected) &&
+             diag.begin == static_cast<int>(text.find("missing")) && diag.end > diag.begin &&
              diag.message.find("missing") != std::string::npos;
     }), "unsaved diagnostic at the correct UTF-8 byte column");
   }

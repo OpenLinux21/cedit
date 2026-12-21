@@ -16,6 +16,7 @@
 #include <FL/Fl_Text_Buffer.H>
 #include <FL/Fl_Text_Editor.H>
 #include <FL/Fl_Tree.H>
+#include <FL/Fl_Tooltip.H>
 #include <FL/fl_ask.H>
 #include <FL/fl_draw.H>
 #include <FL/fl_utf8.h>
@@ -42,50 +43,25 @@
 // Ctrl/Alt/function keys go to the application first so the editor does not swallow them
 bool appKey();
 void statusChanged();
-bool currentDocDiags(const Editor *ed, const std::vector<Diag> *&out);
 std::vector<int> editorBreakpoints(const Editor *ed);
 
 class Editor : public Fl_Text_Editor {
 public:
-  Editor(int X, int Y, int W, int H) : Fl_Text_Editor(X, Y, W, H) {
+  Editor(int X, int Y, int W, int H, Doc &source) : Fl_Text_Editor(X, Y, W, H), doc(source) {
     add_key_binding(FL_Enter, FL_TEXT_EDITOR_ANY_STATE, newline);
     add_key_binding(FL_KP_Enter, FL_TEXT_EDITOR_ANY_STATE, newline);
   }
-  int handle(int e) override {
-    if (e == FL_MOUSEWHEEL) {
-      if (!Fl::event_inside(this)) return 0;
-      Fl_Text_Editor::handle(e);
-      return 1; // Keep wheel events within the editor even when its scrollbar is at an end.
-    }
-    if (e == FL_KEYBOARD && appKey()) return 1;
-    int r = Fl_Text_Editor::handle(e);
-    if (e == FL_KEYBOARD || e == FL_PUSH || e == FL_DRAG || e == FL_RELEASE || e == FL_PASTE)
-      statusChanged();
-    return r;
-  }
-  void draw() override {
-    Fl_Text_Editor::draw();
-    const std::vector<Diag> *diags = nullptr;
-    if (!buffer() || !currentDocDiags(this, diags)) return;
-    fl_push_clip(x(), y(), w(), h());
-    for (Level pass : {Level::Warning, Level::Error}) // errors are drawn last so they win
-    for (const Diag &d : *diags) {
-      if (!d.file.empty() || d.line < 1 || d.level != pass) continue;
-      int pos = buffer()->skip_lines(0, d.line - 1), X = 0, Y = 0;
-      if (position_to_xy(pos, &X, &Y))
-        fl_rectf(x() + 2, Y, 4, mMaxsize > 0 ? mMaxsize : textsize(),
-                  d.level == Level::Error ? fl_rgb_color(200, 0, 0) : fl_rgb_color(190, 120, 0));
-    }
-    for (int line : editorBreakpoints(this)) {
-      int X = 0, Y = 0;
-      const auto pos = buffer()->skip_lines(0, line - 1);
-      if (position_to_xy(pos, &X, &Y)) {
-        fl_color(fl_rgb_color(173, 43, 62));
-        fl_pie(x() + 7, Y + std::max(0, (textsize() - 8) / 2), 8, 8, 0, 360);
-      }
-    }
-    fl_pop_clip();
-  }
+  ~Editor() override;
+  int handle(int event) override;
+  void draw() override;
+  int sourceCursor() const;
+  bool sourceSelection(int &first, int &last) const;
+  void selectSource(int first, int last);
+  void unfoldForEdit();
+  void toggleFold(int sourcePosition);
+  bool canFold(int sourcePosition) const;
+  void refreshProjection();
+  void applyColors(const Style_Table_Entry *table, int count);
   void recalc() {
     display_needs_recalc();
     redraw();
@@ -114,6 +90,26 @@ public:
     ed->set_changed();
     return 1;
   }
+
+private:
+  struct Hidden { int first, last, removedBefore; };
+  Doc &doc;
+  std::unique_ptr<Fl_Text_Buffer> projection, projectionStyles;
+  std::set<int> collapsed;
+  std::vector<Hidden> hidden;
+  const Style_Table_Entry *styleTable = nullptr;
+  int styleCount = 0;
+  int decoratedCursor = -1;
+  std::string hoverMessage;
+
+  int fromView(int pos) const;
+  int toView(int pos) const;
+  bool isHidden(int pos) const;
+  const FoldRegion *foldAt(int pos) const;
+  void rebuildProjection();
+  std::string projectText(Fl_Text_Buffer &source) const;
+  void updateHover();
+  void drawDecorations();
 };
 
 // Draggable splitter
@@ -180,6 +176,7 @@ public:
   Fl_Button *treeNew = nullptr;
   Splitter *vsplit = nullptr, *hsplit = nullptr;
   Fl_Tabs *tabs = nullptr;
+  Fl_Widget *breadcrumb = nullptr;
   Fl_Box *welcome = nullptr;
   Fl_Button *header = nullptr;
   Fl_Button *problemsButton = nullptr, *buildButton = nullptr, *terminalButton = nullptr;
@@ -219,13 +216,20 @@ public:
     // Both views occupy the same rectangle, so hide the inactive one before showing the other.
     if (!showWorkspace || hasDocuments) welcome->hide();
     if (!showWorkspace || !hasDocuments) tabs->hide();
+    if (breadcrumb && (!showWorkspace || !hasDocuments)) breadcrumb->hide();
     if (showWorkspace) {
       tree->resize(X, y() + HEADER_H, tw, top - HEADER_H);
       vsplit->resize(X + tw, y(), PAD, top);
-      tabs->resize(ex, y(), ew, top);
+      const int breadcrumbHeight = breadcrumb ? 24 : 0;
+      tabs->resize(ex, y(), ew, std::max(TAB_H + 1, top - breadcrumbHeight));
+      if (breadcrumb) breadcrumb->resize(ex, y() + top - breadcrumbHeight, ew, breadcrumbHeight);
       welcome->resize(ex, y(), ew, top);
-      for (int i = 0; i < tabs->children(); ++i) tabs->child(i)->resize(ex, y() + TAB_H, ew, top - TAB_H);
-      if (hasDocuments) tabs->show();
+      for (int i = 0; i < tabs->children(); ++i)
+        tabs->child(i)->resize(ex, y() + TAB_H, ew, std::max(1, top - TAB_H - breadcrumbHeight));
+      if (hasDocuments) {
+        tabs->show();
+        if (breadcrumb) breadcrumb->show();
+      }
       else welcome->show();
     }
     hsplit->resize(X, y() + top, inner, PAD);

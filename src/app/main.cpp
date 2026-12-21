@@ -41,5 +41,7 @@ int main(int argc, char **argv) {
   app.projectJobs.stop();
   app.debugger.stop();
   app.analysis.stop();
+  delete app.findWin;
+  delete app.win;
   return rc;
 }

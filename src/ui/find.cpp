@@ -26,8 +26,9 @@ void App::buildFindDialog() {
 
 void App::showFind(bool replace) {
   Doc *d = current();
-  if (d && d->text->selected()) {
-    char *s = d->text->selection_text();
+  int first = 0, last = 0;
+  if (d && d->editor->sourceSelection(first, last)) {
+    char *s = d->text->text_range(first, last);
     if (!std::strchr(s, '\n')) findIn->value(s);
     free(s);
   }
@@ -55,8 +56,8 @@ bool App::find(bool forward) {
   if (!d || needle.empty()) return false;
   std::string hay = searchable(d->content().c_str());
   int a = 0, b = 0;
-  bool sel = d->text->selection_position(&a, &b) != 0;
-  size_t cur = static_cast<size_t>(d->editor->insert_position());
+  bool sel = d->editor->sourceSelection(a, b);
+  size_t cur = static_cast<size_t>(d->editor->sourceCursor());
   size_t at;
   bool wrapped = false;
   if (forward) {
@@ -73,9 +74,7 @@ bool App::find(bool forward) {
     return false;
   }
   int s = static_cast<int>(at), e = static_cast<int>(at + needle.size());
-  d->text->select(s, e);
-  d->editor->insert_position(e);
-  d->editor->show_insert_position();
+  d->editor->selectSource(s, e);
   findMsg->label(wrapped ? tr("Search wrapped around") : "");
   findWin->redraw();
   updateStatus();
@@ -85,6 +84,7 @@ bool App::find(bool forward) {
 void App::replaceOne() {
   Doc *d = current();
   if (!d) return;
+  d->editor->unfoldForEdit();
   std::string needle = searchable(findIn->value());
   int a = 0, b = 0;
   if (d->text->selection_position(&a, &b)) {
@@ -110,6 +110,7 @@ void App::replaceAll() {
   size_t first = hay.find(needle);
   int count = 0;
   if (first != std::string::npos) {
+    d->editor->unfoldForEdit();
     std::string out;
     size_t pos = first, last = first, at;
     while ((at = hay.find(needle, pos)) != std::string::npos) {

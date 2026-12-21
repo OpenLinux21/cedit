@@ -6,6 +6,7 @@
 #include "settings.hpp"
 #include "debugger.hpp"
 #include "workspace_files.hpp"
+#include "git_status.hpp"
 
 #include <future>
 
@@ -59,6 +60,13 @@ public:
   std::unique_ptr<workspace_files::Monitor> treeMonitor;
   fs::path treeClipboard;
   fs::path treeReveal;
+  project::GitStatus gitStatus;
+  std::future<project::GitStatus> gitJob;
+  std::future<std::vector<fs::path>> quickIndex;
+  std::shared_ptr<std::atomic<bool>> cancelQuickIndex;
+  fs::path quickIndexRoot;
+  std::chrono::steady_clock::time_point gitRefreshDue{};
+  unsigned long workspaceGeneration = 0, gitJobGeneration = 0;
   bool treeCut = false;
   struct TreeOperation {
     workspace_files::Action action;
@@ -101,6 +109,7 @@ public:
   void projectCommand(Cmd command);
   void debugCommand(Cmd command);
   void debugEvents();
+  void toggleBreakpoint(const Doc &doc, int line);
   void showTaskLog();
   void appendTaskOutput(const std::string &text, project::Location location = {});
   void jumpToProjectLocation(const project::Location &location);
@@ -196,6 +205,7 @@ public:
   void problemAction(Cmd command, const std::string &text);
 
   void jumpTo(Doc &d, int line, int col);
+  void fileSymbols();
 
   void togglePanel();
 
@@ -217,6 +227,9 @@ public:
   void loadTree();
   void revealCurrentFile();
   void advanceTreeReveal();
+  void refreshGit();
+  void updateGit();
+  void labelTreeItem(Fl_Tree_Item *item);
   void refreshTree(const fs::path &directory = {});
   void moveTreeItem(const fs::path &from, const fs::path &to);
   void updateTreePaths(Fl_Tree_Item *item, const fs::path &path);

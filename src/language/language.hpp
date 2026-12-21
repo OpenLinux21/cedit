@@ -16,6 +16,22 @@ struct Diag {
   int line, col; // one-based line and UTF-8 byte column
   fs::path file; // empty means the current document
   std::string message;
+  int begin = -1, end = -1; // UTF-8 byte offsets, with an exclusive end
+};
+
+struct Symbol {
+  std::string name;
+  int line, column;
+};
+
+struct FoldRegion {
+  int header, begin, end; // source offsets; hide [begin, end)
+};
+
+struct SourceStructure {
+  std::vector<std::pair<int, int>> brackets;
+  std::vector<FoldRegion> folds;
+  std::vector<Symbol> symbols;
 };
 
 struct SourceSnapshot {
@@ -34,6 +50,7 @@ struct AnalysisResult {
   std::vector<Diag> diagnostics;
   AnalysisStatus status = AnalysisStatus::Pending;
   bool hasStyles = false;
+  SourceStructure structure;
 };
 
 // UI-thread interface. The wake callback only signals the UI that results can be drained.

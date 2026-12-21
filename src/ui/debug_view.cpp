@@ -102,22 +102,7 @@ void App::debugCommand(Cmd command) {
         error(tr("Debug"), tr("Save the file before setting a breakpoint."));
         break;
       }
-      const auto line = doc->text->count_lines(0, doc->editor->insert_position()) + 1;
-      const project::Location location{doc->path, line, 1};
-      const auto item = std::find_if(breakpoints.begin(), breakpoints.end(),
-                                     [&](const auto &other) { return sameLocation(other, location); });
-      showTaskLog();
-      if (item == breakpoints.end()) {
-        breakpoints.push_back(location);
-        appendTaskOutput(tr("Breakpoint added."), location);
-      } else {
-        breakpoints.erase(item);
-        appendTaskOutput(tr("Breakpoint removed."), location);
-      }
-      if (debugActive()) debugger.breakpoints(breakpoints);
-      doc->editor->redraw();
-      win->show();
-      doc->editor->take_focus();
+      toggleBreakpoint(*doc, doc->text->count_lines(0, doc->editor->sourceCursor()) + 1);
       break;
     }
     case CMD_DEBUG_BREAKPOINTS: {
@@ -151,4 +136,19 @@ void App::debugCommand(Cmd command) {
     }
     default: break;
   }
+}
+
+void App::toggleBreakpoint(const Doc &doc, int line) {
+  const project::Location location{doc.path, line, 1};
+  const auto item = std::find_if(breakpoints.begin(), breakpoints.end(),
+                                 [&](const auto &other) { return sameLocation(other, location); });
+  if (item == breakpoints.end()) {
+    breakpoints.push_back(location);
+    appendTaskOutput(tr("Breakpoint added."), location);
+  } else {
+    breakpoints.erase(item);
+    appendTaskOutput(tr("Breakpoint removed."), location);
+  }
+  if (debugActive()) debugger.breakpoints(breakpoints);
+  doc.editor->redraw();
 }

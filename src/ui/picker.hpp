@@ -13,4 +13,5 @@ struct PickerRow {
 
 // Runs a local modal loop; a loader may supply one replacement set of rows when ready.
 std::optional<int> pick(const char *title, std::vector<PickerRow> rows,
-                       std::function<std::optional<std::vector<PickerRow>>()> loader = {});
+                       std::function<std::optional<std::vector<PickerRow>>()> loader = {},
+                       bool rankFiles = false);

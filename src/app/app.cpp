@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "document_tabs.hpp"
 #include "icons.hpp"
+#include "breadcrumb.hpp"
 
 void App::build() {
   activeLocale = setUiLocale(settings.locale);
@@ -38,6 +39,18 @@ void App::build() {
   tabs->onContext = [this](Fl_Widget *page) { tabContext(page); };
   tabs->onReorder = [this](int from, int to) { reorderTabs(from, to); };
   body->tabs->end();
+  auto *breadcrumb = new Breadcrumb(0, 0, 100, 24);
+  breadcrumb->box(FL_FLAT_BOX);
+  breadcrumb->activateSegment = [this](const fs::path &path, bool file) {
+    if (file) command(CMD_FILE_SYMBOLS);
+    else {
+      treeReveal = path;
+      advanceTreeReveal();
+      body->tree->take_focus();
+    }
+  };
+  breadcrumb->end();
+  body->breadcrumb = breadcrumb;
   body->welcome = new Fl_Box(FL_DOWN_BOX, 0, 0, 10, 10,
                              tr("Open a file from the workspace tree or the File menu."));
   body->hsplit = new Splitter(false);
@@ -170,6 +183,7 @@ void App::command(Cmd c, std::string problemText) {
   if (!commandAvailable(c)) return;
   if (treeCommand(c)) {
     fileTreeCommand(c);
+    updateToolbar();
     return;
   }
   if (::terminalCommand(c)) {
@@ -179,7 +193,7 @@ void App::command(Cmd c, std::string problemText) {
   Doc *d = current();
   switch (c) {
     case CMD_WORKSPACE: chooseWorkspace(); break;
-    case CMD_REFRESH: refreshTree(); if (!projectBusy) inspectProject(); break;
+    case CMD_REFRESH: refreshTree(); refreshGit(); if (!projectBusy) inspectProject(); break;
     case CMD_NEW: newDoc(); break;
     case CMD_NEW_CPP: newDoc(SourceLanguage::Cpp); break;
     case CMD_OPEN: chooseOpen(); break;
@@ -188,19 +202,32 @@ void App::command(Cmd c, std::string problemText) {
     case CMD_SAVE_ALL: saveAll(); break;
     case CMD_CLOSE: if (d) closeDoc(d->id); break;
     case CMD_QUIT: quit(); break;
-    case CMD_UNDO: if (d) Fl_Text_Editor::kf_undo(0, d->editor); break;
-    case CMD_REDO: if (d) Fl_Text_Editor::kf_redo(0, d->editor); break;
+    case CMD_UNDO: case CMD_REDO:
+      if (d) {
+        d->editor->unfoldForEdit();
+        if (c == CMD_UNDO) Fl_Text_Editor::kf_undo(0, d->editor);
+        else Fl_Text_Editor::kf_redo(0, d->editor);
+      }
+      break;
     case CMD_CUT: case CMD_COPY: case CMD_PASTE:
       if (Fl::focus() == body->tree) {
         const auto action = c == CMD_CUT ? CMD_TREE_CUT : c == CMD_COPY ? CMD_TREE_COPY : CMD_TREE_PASTE;
         if (fileTreeCommandAvailable(action)) fileTreeCommand(action);
       } else if (d) {
-        if (c == CMD_CUT) Fl_Text_Editor::kf_cut(0, d->editor);
-        else if (c == CMD_COPY) Fl_Text_Editor::kf_copy(0, d->editor);
-        else Fl_Text_Editor::kf_paste(0, d->editor);
+        if (c == CMD_COPY) {
+          int first, last;
+          if (d->editor->sourceSelection(first, last)) {
+            std::unique_ptr<char, decltype(&std::free)> text(d->text->text_range(first, last), std::free);
+            Fl::copy(text.get(), last - first, 1);
+          }
+        } else {
+          d->editor->unfoldForEdit();
+          if (c == CMD_CUT) Fl_Text_Editor::kf_cut(0, d->editor);
+          else Fl_Text_Editor::kf_paste(0, d->editor);
+        }
       }
       break;
-    case CMD_SELECT_ALL: if (d) Fl_Text_Editor::kf_select_all(0, d->editor); break;
+    case CMD_SELECT_ALL: if (d) { d->editor->unfoldForEdit(); Fl_Text_Editor::kf_select_all(0, d->editor); } break;
     case CMD_FIND: showFind(false); break;
     case CMD_REPLACE: showFind(true); break;
     case CMD_GOTO: gotoLine(); break;
@@ -231,6 +258,10 @@ void App::command(Cmd c, std::string problemText) {
       break;
     case CMD_PALETTE: commandPalette(); break;
     case CMD_QUICK_OPEN: quickOpen(); break;
+    case CMD_FILE_SYMBOLS: fileSymbols(); break;
+    case CMD_TOGGLE_FOLD:
+      if (d) d->editor->toggleFold(d->editor->sourceCursor());
+      break;
     case CMD_NEXT_PROBLEM: cycleProblem(1); break;
     case CMD_PREV_PROBLEM: cycleProblem(-1); break;
     case CMD_FOCUS: focusPane(1); break;
@@ -275,16 +306,6 @@ void App::menuCb(Fl_Widget *, void *data) {
 
 void statusChanged() {
   if (App::instance) App::instance->updateStatus();
-}
-
-bool currentDocDiags(const Editor *ed, const std::vector<Diag> *&out) {
-  if (!App::instance) return false;
-  for (auto &d : App::instance->docs)
-    if (d->editor == ed) {
-      out = &d->diags;
-      return true;
-    }
-  return false;
 }
 
 bool appKey() {

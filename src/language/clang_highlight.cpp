@@ -61,8 +61,8 @@ ClangHighlighter::~ClangHighlighter() = default;
 void ClangHighlighter::reset() { state->reset(); }
 
 std::string ClangHighlighter::styles(const SourceSnapshot &snapshot,
-                                     const std::optional<CompileCommand> &command,
-                                     std::vector<fs::path> &includes) {
+                                      const std::optional<CompileCommand> &command,
+                                      std::vector<fs::path> &includes, std::vector<Symbol> &symbols) {
   auto &cache = *state;
   if (!cache.index) cache.index = clang_createIndex(1, 0);
   const bool cpp = snapshot.language == SourceLanguage::Cpp;
@@ -85,7 +85,7 @@ std::string ClangHighlighter::styles(const SourceSnapshot &snapshot,
     if (clang_parseTranslationUnit2FullArgv(cache.index, nullptr, args.data(), static_cast<int>(args.size()),
                                            &unsaved, 1, flags | CXTranslationUnit_PrecompiledPreamble,
                                            &cache.tu) != CXError_Success)
-      return this->styles(snapshot, std::nullopt, includes);
+      return this->styles(snapshot, std::nullopt, includes, symbols);
   }
   if (!cache.tu) {
     const char *args[] = {"-x", cpp ? "c++" : "c", cpp ? "-std=c++20" : "-std=c17",
@@ -116,6 +116,24 @@ std::string ClangHighlighter::styles(const SourceSnapshot &snapshot,
 
   CXFile file = clang_getFile(tu, name.c_str());
   if (file) {
+    clang_visitChildren(clang_getTranslationUnitCursor(tu),
+        [](CXCursor cursor, CXCursor, CXClientData data) {
+          const auto location = clang_getCursorLocation(cursor);
+          if (!clang_Location_isFromMainFile(location)) return CXChildVisit_Continue;
+          auto &result = *static_cast<std::vector<Symbol> *>(data);
+          if (result.size() >= 5000) return CXChildVisit_Break;
+          const auto style = identifierStyle(cursor);
+          if (clang_isDeclaration(clang_getCursorKind(cursor)) &&
+              (style == Function || style == UserType || style == Namespace || style == EnumConstant)) {
+            unsigned line = 0, column = 0;
+            clang_getFileLocation(location, nullptr, &line, &column, nullptr);
+            const auto spelling = clang_getCursorSpelling(cursor);
+            if (const char *name = clang_getCString(spelling); name && *name)
+              result.push_back({name, static_cast<int>(line), static_cast<int>(column)});
+            clang_disposeString(spelling);
+          }
+          return style == Function ? CXChildVisit_Continue : CXChildVisit_Recurse;
+        }, &symbols);
     auto range = clang_getRange(clang_getLocationForOffset(tu, file, 0),
                                 clang_getLocationForOffset(tu, file, static_cast<unsigned>(styles.size())));
     CXToken *tokens = nullptr;

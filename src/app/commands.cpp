@@ -19,6 +19,7 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_NEW_CPP, "file.newCpp", "&File/New C&++ File", FL_CTRL | FL_SHIFT | 'n'},
     {CMD_OPEN, "file.open", "&File/&Open...", FL_CTRL | 'o'},
     {CMD_QUICK_OPEN, "file.quickOpen", "&File/&Quick Open...", FL_CTRL | 'p', FL_MENU_DIVIDER},
+    {CMD_FILE_SYMBOLS, "file.symbols", "&File/File Symbols...", FL_CTRL | FL_ALT | 'o', 0, true},
     {CMD_SAVE, "file.save", "&File/&Save", FL_CTRL | 's', 0, true},
     {CMD_SAVE_AS, "file.saveAs", "&File/Save &As...", FL_CTRL | FL_SHIFT | 's', 0, true},
     {CMD_SAVE_ALL, "file.saveAll", "&File/Save A&ll", FL_CTRL | FL_ALT | 's', FL_MENU_DIVIDER, true},
@@ -31,6 +32,7 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_PASTE, "edit.paste", "&Edit/&Paste", FL_CTRL | 'v', 0, true},
     {CMD_SELECT_ALL, "edit.selectAll", "&Edit/Select &All", FL_CTRL | 'a', FL_MENU_DIVIDER, true},
     {CMD_FIND, "edit.find", "&Edit/&Find...", FL_CTRL | 'f', 0, true},
+    {CMD_TOGGLE_FOLD, "editor.toggleFold", "&Edit/Toggle Code Fold", FL_CTRL | FL_SHIFT | (FL_F + 12), 0, true},
     {CMD_REPLACE, "edit.replace", "&Edit/&Replace...", FL_CTRL | 'h', 0, true},
     {CMD_GOTO, "edit.goto", "&Edit/&Go to Line...", FL_CTRL | 'g', FL_MENU_DIVIDER, true},
     {CMD_PREFERENCES, "app.preferences", "&Edit/&Settings...", FL_CTRL | ','},
@@ -217,12 +219,12 @@ void CommandBindings::load(const std::map<std::string, std::string> &overrides) 
       if (spec.command == CMD_TERMINAL) used.emplace(std::make_pair(key, true), &spec);
       const auto [it, inserted] = used.emplace(std::make_pair(key, spec.terminalOnly), &spec);
       if (inserted) continue;
-      const auto *loser = customized.count(spec.command) ? &spec : it->second;
+      const auto *loser = customized.count(spec.command) || !customized.count(it->second->command)
+                          ? &spec : it->second;
       const auto *owner = loser == &spec ? it->second : &spec;
       warnings += message("{0}: shortcut already used by {1}.",
                           {commandLabel(*loser), commandLabel(*owner)}) + '\n';
-      keys[loser->command] = loser->shortcut;
-      customized.erase(loser->command);
+      keys[loser->command] = customized.erase(loser->command) ? loser->shortcut : 0;
       restored = true;
       break;
     }

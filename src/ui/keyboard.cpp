@@ -9,6 +9,14 @@
 bool App::commandAvailable(Cmd command) {
   if (treeCommand(command)) return fileTreeCommandAvailable(command);
   if (::terminalCommand(command)) return terminalCommandAvailable(command);
+  if (command == CMD_TOGGLE_FOLD) {
+    auto *doc = current();
+    return doc && doc->editor->canFold(doc->editor->sourceCursor());
+  }
+  if (command == CMD_FILE_SYMBOLS) {
+    auto *doc = current();
+    return doc && doc->language() != SourceLanguage::None;
+  }
   switch (command) {
     case CMD_CANCEL_BUILD: return projectBusy || (debugActive() && debugStatus != debug::Status::Stopping);
     case CMD_BUILD_PROFILE: case CMD_SELECT_BUILD_CONFIGURATION: case CMD_BUILD_TARGET:
@@ -28,6 +36,35 @@ bool App::commandAvailable(Cmd command) {
   for (const auto &spec : commandSpecs())
     if (spec.command == command) return !spec.needsDocument || current();
   return false;
+}
+
+void App::fileSymbols() {
+  auto *doc = current();
+  if (!doc) return;
+  const auto id = doc->id;
+  const auto revision = doc->rev;
+  const auto rowsFor = [](const std::vector<Symbol> &symbols) {
+    std::vector<PickerRow> rows;
+    for (size_t i = 0; i < symbols.size(); ++i)
+      rows.push_back({static_cast<int>(i), symbols[i].name,
+                      message("Line {0}", {std::to_string(symbols[i].line)})});
+    return rows;
+  };
+  const auto loader = [this, id, revision, &rowsFor]() -> std::optional<std::vector<PickerRow>> {
+    auto *live = byId(id);
+    if (!live || live->rev != revision) return std::vector<PickerRow>{};
+    if (live->structureRev == revision) return rowsFor(live->structure.symbols);
+    if (live->analysisStatus == AnalysisStatus::TooLarge) return std::vector<PickerRow>{};
+    return {};
+  };
+  auto rows = loader();
+  if (!rows) runCheck();
+  const auto selected = rows ? pick(tr("File Symbols"), std::move(*rows)) : pick(tr("File Symbols"), {}, loader);
+  auto *live = byId(id);
+  if (!selected || !live || live->rev != revision || live->structureRev != revision ||
+      static_cast<size_t>(*selected) >= live->structure.symbols.size()) return;
+  const auto &symbol = live->structure.symbols[static_cast<size_t>(*selected)];
+  jumpTo(*live, symbol.line, symbol.column);
 }
 
 void App::commandPalette(CommandList mode) {
@@ -119,44 +156,53 @@ void App::quickOpen() {
   auto rowsFor = [root = workspace](const std::vector<fs::path> &files) {
     std::vector<PickerRow> rows;
     for (size_t i = 0; i < files.size(); ++i)
-      rows.push_back({static_cast<int>(i), u8(files[i].lexically_relative(root)), {}});
+      rows.push_back({static_cast<int>(i), u8(files[i].filename()), u8(files[i].lexically_relative(root))});
     return rows;
   };
   std::vector<fs::path> files;
   for (const auto &recent : settings.recentFiles) {
     const auto relative = recent.lexically_relative(workspace);
-    std::error_code ec;
-    if (!relative.empty() && *relative.begin() != ".." && fs::is_regular_file(recent, ec))
+    if (!relative.empty() && *relative.begin() != "..")
       files.push_back(recent);
   }
-  std::atomic<bool> cancel{false};
-  auto indexed = std::async(std::launch::async, [root = workspace, &cancel, recent = files] {
-    std::vector<fs::path> all;
-    const std::set<fs::path> existing(recent.begin(), recent.end());
-    std::error_code ec;
-    fs::recursive_directory_iterator item(root, fs::directory_options::skip_permission_denied, ec), end;
-    for (size_t visited = 0; !cancel && !ec && item != end && visited < 50000;
-         item.increment(ec), ++visited) {
-      std::error_code status;
-      const auto &path = item->path();
-      if (item->is_directory(status)) {
-        const auto name = u8(path.filename());
-        if (name == ".git" || name == ".cache" || name == "build" || name.rfind("build-", 0) == 0 ||
-            name.rfind("cmake-build-", 0) == 0 || fs::exists(path / "CMakeCache.txt", status))
-          item.disable_recursion_pending();
-      } else if (item->is_regular_file(status) && !existing.count(path)) {
-        all.push_back(path);
+  const auto startScan = [this] {
+    quickIndexRoot = workspace;
+    cancelQuickIndex = std::make_shared<std::atomic<bool>>(false);
+    quickIndex = std::async(std::launch::async, [root = workspace, cancel = cancelQuickIndex] {
+      std::vector<fs::path> all;
+      std::error_code ec;
+      fs::recursive_directory_iterator item(root, fs::directory_options::skip_permission_denied, ec), end;
+      for (size_t visited = 0; !*cancel && !ec && item != end && visited < 50000;
+           item.increment(ec), ++visited) {
+        std::error_code status;
+        const auto &path = item->path();
+        if (item->is_directory(status)) {
+          const auto name = u8(path.filename());
+          if (name == ".git" || name == ".cache" || name == ".cedit" || name == "build" ||
+              name.starts_with("build-") || name.starts_with("cmake-build-") ||
+              fs::exists(path / "CMakeCache.txt", status))
+            item.disable_recursion_pending();
+        } else if (item->is_regular_file(status)) {
+          all.push_back(path);
+        }
       }
-    }
-    std::sort(all.begin(), all.end());
-    return all;
-  });
+      if (!*cancel) std::sort(all.begin(), all.end());
+      return all;
+    });
+  };
+  if (!quickIndex.valid()) startScan();
   const auto selected = pick(tr("Quick Open"), rowsFor(files), [&]() -> std::optional<std::vector<PickerRow>> {
-    if (indexed.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
-    auto all = indexed.get();
-    files.insert(files.end(), std::make_move_iterator(all.begin()), std::make_move_iterator(all.end()));
+    if (quickIndex.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+    auto all = quickIndex.get();
+    if (*cancelQuickIndex || quickIndexRoot != workspace) {
+      startScan();
+      return {};
+    }
+    const std::set<fs::path> recent(files.begin(), files.end());
+    for (auto &file : all)
+      if (!recent.contains(file)) files.push_back(std::move(file));
     return rowsFor(files);
-  });
-  cancel = true;
+  }, true);
+  if (quickIndex.valid()) *cancelQuickIndex = true;
   if (selected) openFile(files[*selected]);
 }

@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "document_tabs.hpp"
 #include "icons.hpp"
+#include "breadcrumb.hpp"
 
 #include <FL/Fl_Menu_Button.H>
 
@@ -71,12 +72,15 @@ void App::resultsReady(void *data) {
     if (!d || r.revision != d->rev) continue;
     if (r.hasStyles) {
       d->baseStyles = std::move(r.styles);
+      d->structure = std::move(r.structure);
+      d->structureRev = r.revision;
     } else {
       d->diags = std::move(r.diagnostics);
       d->analysisStatus = r.status;
       d->checkedRev = d->rev;
     }
     app.highlight(*d, true);
+    d->editor->redraw();
     if (!r.hasStyles && d == app.current()) app.refreshProblems();
   }
 }
@@ -213,9 +217,7 @@ void App::jumpTo(Doc &d, int line, int col) {
   int end = d.text->line_end(start);
   int pos = std::min(end, start + std::max(0, col - 1));
   pos = d.text->utf8_align(pos);
-  d.text->unselect();
-  d.editor->insert_position(pos);
-  d.editor->show_insert_position();
+  d.editor->selectSource(pos, pos);
   d.editor->take_focus();
   updateStatus();
 }
@@ -232,24 +234,36 @@ void App::togglePanel() {
 }
 
 void App::updateStatus() {
+  const auto set = [](Fl_Box &box, const std::string &text) {
+    if (!box.label() || std::string_view(box.label()) != text) {
+      box.copy_label(text.c_str());
+      box.redraw();
+    }
+  };
   Doc *d = current();
   if (!d) {
-    stPos->copy_label(tr("Ln -, Col -"));
-    stEnc->copy_label("UTF-8");
-    stMod->copy_label("-");
-    stCheck->copy_label(escLabel(message("Workspace: {0}", {u8(workspace)})).c_str());
+    set(*stPos, tr("Ln -, Col -"));
+    set(*stEnc, "UTF-8");
+    set(*stMod, "-");
+    set(*stCheck, escLabel(message("Workspace: {0}", {u8(workspace)})));
   } else {
     // the cursor may be out of range during a modify callback, so clamp it
-    int pos = std::max(0, std::min(d->editor->insert_position(), d->text->length()));
+    int pos = std::clamp(d->editor->sourceCursor(), 0, d->text->length());
     pos = d->text->utf8_align(pos);
     int start = d->text->line_start(pos);
     int line = d->text->count_lines(0, start) + 1, col = 1;
     for (int p = start; p < pos; p = d->text->next_char(p)) ++col;
-    stPos->copy_label(message("Ln {0}, Col {1}", {std::to_string(line), std::to_string(col)}).c_str());
+    set(*stPos, message("Ln {0}, Col {1}", {std::to_string(line), std::to_string(col)}));
     std::string enc = d->bom ? "UTF-8 BOM" : "UTF-8";
     enc += d->mixed ? tr(" | Mixed EOL") : d->crlf ? " | CRLF" : " | LF";
-    stEnc->copy_label(enc.c_str());
-    stMod->copy_label(d->modified ? tr("Modified") : tr("Unmodified"));
+    set(*stEnc, enc);
+    auto modified = std::string(d->modified ? tr("Modified") : tr("Unmodified"));
+    if (const auto git = gitStatus.files.find(d->path); git != gitStatus.files.end()) {
+      auto code = git->second;
+      code.erase(std::remove(code.begin(), code.end(), ' '), code.end());
+      modified = code + " · " + modified;
+    }
+    set(*stMod, modified);
     std::string check;
     if (const char *note = analysisMessage(*d)) check = note;
     else if (d->analysisStatus == AnalysisStatus::Pending || d->checkedRev != d->rev) check = tr("Checking...");
@@ -261,9 +275,8 @@ void App::updateStatus() {
       }
       check = e || w ? message("Errors: {0}, warnings: {1}", {std::to_string(e), std::to_string(w)}) : tr("No problems");
     }
-    stCheck->copy_label(escLabel(check).c_str());
+    set(*stCheck, escLabel(check));
   }
-  status->redraw();
 }
 
 void App::updateLabels() {
@@ -277,10 +290,11 @@ void App::updateLabels() {
     static_cast<DocumentTabs *>(body->tabs)->modified(d->page, d->modified);
     d->page->copy_label(escLabel(label).c_str());
     d->page->copy_tooltip(d->path.empty() ? d->untitled.c_str() : u8(d->path).c_str());
-    d->editor->tooltip(""); // the tooltip is meant for the tab only
   }
   body->tabs->redraw();
   Doc *c = current();
+  static_cast<Breadcrumb *>(body->breadcrumb)->path(workspace, c ? c->path : fs::path{},
+                                                   c ? c->name() : std::string{});
   std::string title = c ? message("{0} - cedit", {c->name() + (c->modified ? " *" : "")}) : tr("cedit");
   win->copy_label(title.c_str());
 }

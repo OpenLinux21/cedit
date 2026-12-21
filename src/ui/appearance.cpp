@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "breadcrumb.hpp"
 
 Fl_Color displayColor(std::uint32_t rgb) {
   return fl_rgb_color(static_cast<unsigned char>(rgb >> 16),
@@ -11,10 +12,11 @@ Fl_Color App::uiColor(UiColor region) const {
 }
 
 void App::buildStyles() {
-  const Fl_Color backgrounds[] = {uiColor(EditorBg), uiColor(ErrorBg), uiColor(WarningBg)};
+  const Fl_Color backgrounds[] = {uiColor(EditorBg), uiColor(ErrorBg), uiColor(WarningBg),
+                                  fl_color_average(uiColor(SelectionBg), uiColor(EditorBg), 0.22f)};
   for (int base = 0; base < STYLE_BASE; ++base) {
     const auto fg = displayColor(colorValue(settings.syntaxOverrides, syntaxColors[base]));
-    for (int bank = 0; bank < 3; ++bank) {
+    for (int bank = 0; bank < std::size(backgrounds); ++bank) {
       styles[base + bank * STYLE_BASE] = {fg, font, fontSize,
           bank ? static_cast<unsigned>(Fl_Text_Display::ATTR_BGCOLOR_EXT) : 0u,
           backgrounds[bank]};
@@ -82,6 +84,8 @@ void App::applyAppearance() {
   for (auto *item = body->tree->first(); item; item = body->tree->next(item))
     item->labelcolor(treeText);
   colorTabs();
+  static_cast<Breadcrumb *>(body->breadcrumb)->colors(uiColor(TabsBg),
+      fl_contrast(FL_FOREGROUND_COLOR, uiColor(TabsBg)), selection);
   body->welcome->color(editorBg);
   body->welcome->labelcolor(fl_contrast(FL_FOREGROUND_COLOR, editorBg));
   body->header->color(problemsBg);

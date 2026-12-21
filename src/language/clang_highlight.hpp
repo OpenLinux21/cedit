@@ -9,7 +9,7 @@ public:
   ~ClangHighlighter();
   void reset();
   std::string styles(const SourceSnapshot &snapshot, const std::optional<CompileCommand> &command,
-                     std::vector<fs::path> &includes);
+                     std::vector<fs::path> &includes, std::vector<Symbol> &symbols);
 
 private:
   struct State;

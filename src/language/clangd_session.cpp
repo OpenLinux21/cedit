@@ -149,15 +149,23 @@ struct ClangdSession::State {
     for (size_t i = 0; i < source.text.size(); ++i)
       if (source.text[i] == '\n') lines.push_back(i + 1);
     for (const auto &item : params.at("diagnostics")) {
-      const auto &start = item.at("range").at("start");
+      const auto &range = item.at("range");
+      const auto &start = range.at("start");
       const auto line = start.at("line").get<size_t>();
       const auto column = start.at("character").get<size_t>();
       if (line >= lines.size()) continue;
       const int severity = item.value("severity", 1);
       const auto level = severity == 1 ? Level::Error : severity == 2 ? Level::Warning : Level::Note;
-      result.diagnostics.push_back({level, static_cast<int>(line) + 1,
-                                    byteColumn(source.text, lines[line], column, utf8), {},
-                                    item.at("message").get<std::string>()});
+      const int col = byteColumn(source.text, lines[line], column, utf8);
+      const int first = static_cast<int>(lines[line]) + col - 1;
+      const auto &end = range.at("end");
+      const auto lastLine = end.at("line").get<size_t>();
+      const int last = lastLine < lines.size()
+          ? static_cast<int>(lines[lastLine]) + byteColumn(source.text, lines[lastLine],
+                end.at("character").get<size_t>(), utf8) - 1
+          : static_cast<int>(source.text.size());
+      result.diagnostics.push_back({level, static_cast<int>(line) + 1, col, {},
+                                    item.at("message").get<std::string>(), first, std::max(first, last)});
     }
     results.push_back(std::move(result));
   }

@@ -20,6 +20,8 @@ struct Doc {
   int lineCount = 1;
   unsigned long rev = 1, checkedRev = 0;
   std::string baseStyles;
+  SourceStructure structure;
+  unsigned long structureRev = 0;
   std::vector<Diag> diags;
   AnalysisStatus analysisStatus = AnalysisStatus::Pending;
   fs::file_time_type mtime{};

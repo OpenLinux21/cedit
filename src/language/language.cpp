@@ -2,7 +2,9 @@
 
 #include "clangd_session.hpp"
 #include "clang_highlight.hpp"
+#include "highlight.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -22,6 +24,46 @@ SourceLanguage sourceLanguage(const fs::path &path) {
       lower == ".ipp" || lower == ".inl" || lower == ".ixx" || lower == ".cppm")
     return SourceLanguage::Cpp;
   return SourceLanguage::None;
+}
+
+namespace {
+void collectBrackets(const std::string &text, const std::string &styles, SourceStructure &structure) {
+  struct Opening { char kind; int pos, line; };
+  std::vector<Opening> open;
+  std::vector<int> lines{0};
+  for (int i = 0; i < static_cast<int>(text.size()); ++i) {
+    if (text[i] == '\n') lines.push_back(i + 1);
+    const auto style = styles[i];
+    if (style == Comment || style == StringLiteral || style == CharacterLiteral || style == Preprocessor)
+      continue;
+    const char ch = text[i];
+    if (ch == '(' || ch == '[' || ch == '{') {
+      open.push_back({ch, i, static_cast<int>(lines.size()) - 1});
+      continue;
+    }
+    const char expected = ch == ')' ? '(' : ch == ']' ? '[' : ch == '}' ? '{' : '\0';
+    if (!expected || open.empty()) continue;
+    if (open.back().kind != expected) {
+      open.clear();
+      continue;
+    }
+    const auto start = open.back();
+    open.pop_back();
+    structure.brackets.emplace_back(start.pos, i);
+    structure.brackets.emplace_back(i, start.pos);
+    if (ch == '}' && static_cast<int>(lines.size()) - start.line > 2)
+      structure.folds.push_back({lines[start.line], lines[start.line + 1], lines.back()});
+  }
+  std::sort(structure.brackets.begin(), structure.brackets.end());
+  std::sort(structure.folds.begin(), structure.folds.end(), [](const auto &a, const auto &b) {
+    if (a.header != b.header) return a.header < b.header;
+    return a.end > b.end;
+  });
+  const auto last = std::unique(structure.folds.begin(), structure.folds.end(), [](const auto &a, const auto &b) {
+    return a.header == b.header;
+  });
+  structure.folds.erase(last, structure.folds.end());
+}
 }
 
 struct LanguageAnalysis::State {
@@ -69,7 +111,8 @@ struct LanguageAnalysis::State {
       constexpr size_t coloringLimit = 1024 * 1024;
       if (snapshot.text.size() <= coloringLimit) {
         std::vector<fs::path> includes;
-        coloring.styles = highlighter.styles(snapshot, command, includes);
+        coloring.styles = highlighter.styles(snapshot, command, includes, coloring.structure.symbols);
+        collectBrackets(snapshot.text, coloring.styles, coloring.structure);
         if (command) database.recordIncludes(snapshot.path, includes);
       }
       std::vector<AnalysisResult> styles;

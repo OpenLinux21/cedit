@@ -64,7 +64,7 @@ Doc & App::addDoc(const fs::path &path, const FileData &data, SourceLanguage unt
   int X = tabs->x(), Y = tabs->y() + TAB_H, W = tabs->w(), H = tabs->h() - TAB_H;
   Fl_Group::current(nullptr);
   d.page = new Fl_Group(X, Y, W, H);
-  d.editor = new Editor(X, Y, W, H);
+  d.editor = new Editor(X, Y, W, H, d);
   d.page->end();
   d.page->resizable(d.editor);
   d.page->when(FL_WHEN_CLOSED);
@@ -77,7 +77,7 @@ Doc & App::addDoc(const fs::path &path, const FileData &data, SourceLanguage unt
   d.editor->buffer(d.text);
   d.editor->cursor_style(Fl_Text_Display::SIMPLE_CURSOR);
   d.editor->linenumber_align(FL_ALIGN_RIGHT);
-  d.editor->linenumber_format("%d");
+  d.editor->linenumber_format("");
   // register after editor->buffer() so the style buffer updates before the display does
   d.text->add_modify_callback(modifiedCb, &d);
   tabs->add(d.page);
@@ -179,6 +179,7 @@ bool App::writeDoc(Doc &d, const fs::path &path) {
   }
   d.path = path;
   rememberFile(path);
+  refreshGit();
   d.saved = text;
   d.modified = false;
   d.mtime = fs::last_write_time(path, ec);

@@ -165,9 +165,10 @@ project::Request App::projectRequest(project::Action action) {
 
 void App::inspectProject(bool profileChanged) {
   projectBusy = false;
-  if (profileChanged && projectModel && !projectModel->database.empty() && !customCompilationDirectory) {
+  if (profileChanged && projectModel) {
+    const bool resetAnalysis = !projectModel->database.empty() && !customCompilationDirectory;
     projectModel.reset();
-    configureAnalysis();
+    if (resetAnalysis) configureAnalysis();
   }
   projectJobs.submit(projectRequest(project::Action::Inspect));
 }

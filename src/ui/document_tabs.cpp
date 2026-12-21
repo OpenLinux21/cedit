@@ -3,6 +3,7 @@
 
 #include <FL/Fl.H>
 #include <FL/fl_draw.H>
+#include <cstdlib>
 
 int DocumentTabs::closeWidth() const { return 20; }
 
@@ -66,21 +67,24 @@ int DocumentTabs::handle(int event) {
   if (event == FL_PUSH) {
     pressed = tab();
     dragging = false;
-    if (pressed && Fl::event_button() == FL_RIGHT_MOUSE) {
+    if (pressed && onContext && Fl::event_button() == FL_RIGHT_MOUSE) {
       auto *page = pressed;
       pressed = nullptr;
-      if (onContext) onContext(page);
+      onContext(page);
       return 1;
     }
     if (pressed && Fl::event_button() == FL_MIDDLE_MOUSE) return 1;
     if (pressed && hit_close(pressed, X, Y)) pressed = nullptr;
     pressX = X;
   }
-  if (event == FL_DRAG && pressed && Fl::event_state(FL_BUTTON1) &&
+  if (event == FL_DRAG && pressed && onReorder && Fl::event_state(FL_BUTTON1) &&
       (dragging || std::abs(X - pressX) >= 6)) {
     dragging = true;
-    if (auto *over = tab(); over && pressed != over && onReorder)
-      onReorder(find(pressed), find(over));
+    if (auto *over = tab(); over && pressed != over) {
+      const int from = find(pressed), to = find(over);
+      const int middle = x() + tab_offset + tab_pos[to] + tab_width[to] / 2;
+      if ((to < from && X < middle) || (to > from && X >= middle)) onReorder(from, to);
+    }
     redraw_tabs();
     return 1;
   }

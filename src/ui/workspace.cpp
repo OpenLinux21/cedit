@@ -72,7 +72,63 @@ void App::requestDirectory(Fl_Tree_Item *item) {
   const auto node = nodes.find(item);
   if (node == nodes.end() || !node->second.dir) return;
   node->second.loaded = true;
+  node->second.listed = false;
   treeMonitor->refresh(node->second.path);
+}
+
+void App::refreshGit() {
+  if (!workspace.empty() && gitRefreshDue == std::chrono::steady_clock::time_point{})
+    gitRefreshDue = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
+}
+
+void App::labelTreeItem(Fl_Tree_Item *item) {
+  const auto &path = nodes.at(item).path;
+  auto label = u8(path.filename().empty() ? path : path.filename());
+  const auto status = gitStatus.files.find(path);
+  if (status != gitStatus.files.end()) {
+    auto code = status->second;
+    if (code.front() == ' ') code.erase(0, 1);
+    if (code.back() == ' ') code.pop_back();
+    label += "  [" + code + ']';
+  }
+  if (std::string_view(item->label()) != label) item->label(label.c_str());
+}
+
+void App::updateGit() {
+  using namespace std::chrono_literals;
+  if (gitJob.valid()) {
+    if (gitJob.wait_for(0s) != std::future_status::ready) return;
+    auto result = gitJob.get();
+    if (gitJobGeneration == workspaceGeneration) {
+      if (!result.metadata.empty() && result.metadata != gitStatus.metadata)
+        treeMonitor->refresh(result.metadata);
+      auto old = std::move(gitStatus.files);
+      gitStatus = std::move(result);
+      bool changed = false;
+      const auto relabel = [&](const fs::path &path) {
+        if (const auto found = treeItems.find(path); found != treeItems.end()) {
+          labelTreeItem(found->second);
+          changed = true;
+        }
+      };
+      for (const auto &[path, code] : old)
+        if (!gitStatus.files.contains(path)) relabel(path);
+      for (const auto &[path, code] : gitStatus.files) {
+        const auto before = old.find(path);
+        if (before == old.end() || before->second != code) relabel(path);
+      }
+      if (changed) {
+        body->tree->recalc_tree();
+        body->tree->redraw();
+      }
+      updateStatus();
+    }
+  }
+  if (gitRefreshDue == std::chrono::steady_clock::time_point{} ||
+      std::chrono::steady_clock::now() < gitRefreshDue) return;
+  gitRefreshDue = {};
+  gitJobGeneration = workspaceGeneration;
+  gitJob = std::async(std::launch::async, project::readGitStatus, workspace, gitStatus.root, gitStatus.metadata);
 }
 
 bool App::applyListing(const fs::path &directory, const workspace_files::Listing &listing) {
@@ -131,6 +187,7 @@ bool App::applyListing(const fs::path &directory, const workspace_files::Listing
       child = tree->insert(parent, entry.name.c_str(), end);
       child->usericon(icon(entry.directory ? Icon::Folder : fileIcon(entry.path, sourceLanguage(entry.path))));
       nodes.emplace(child, Node{entry.path, entry.directory, false});
+      if (gitStatus.files.contains(entry.path)) labelTreeItem(child);
       treeItems.emplace(entry.path, child);
       if (entry.directory) {
         tree->add(child, "…");
@@ -201,6 +258,10 @@ void App::advanceTreeReveal() {
     parent = item->second;
   }
   if (path == treeReveal && nodes.at(parent).path == treeReveal) {
+    if (nodes.at(parent).dir) {
+      tree->open(parent, 0);
+      if (!nodes.at(parent).loaded) requestDirectory(parent);
+    }
     tree->select_only(parent, 0);
     tree->set_item_focus(parent);
     tree->calc_tree();
@@ -226,6 +287,7 @@ void App::updateTreePaths(Fl_Tree_Item *item, const fs::path &path) {
   treeItems.erase(node.path);
   if (node.loaded) treeMonitor->forget(node.path);
   node.path = path;
+  labelTreeItem(item);
   if (!node.dir) item->usericon(icon(fileIcon(path, sourceLanguage(path))));
   treeItems[path] = item;
   if (node.loaded) requestDirectory(item);
@@ -256,10 +318,14 @@ void App::treeTimer(void *data) {
   auto &app = *static_cast<App *>(data);
   Fl::repeat_timeout(0.06, treeTimer, data);
   if (app.treePrompt || (Fl::modal() && Fl::modal() != app.win)) return;
+  const bool wasWorking = app.treeOperation.has_value();
   app.finishTreeOperation();
+  if (wasWorking && !app.treeOperation) app.updateToolbar();
   if (!app.treeMonitor || app.treeOperation) return;
+  app.updateGit();
   const auto changes = app.treeMonitor->take();
   if (changes.empty()) return;
+  app.refreshGit();
   auto *tree = app.body->tree;
   fs::path anchor;
   int anchorOffset = 0;
@@ -331,6 +397,9 @@ bool App::setWorkspace(const fs::path &p) {
   breakpoints.clear();
   installedBreakpoints.clear();
   workspace = abs;
+  ++workspaceGeneration;
+  gitStatus = {};
+  refreshGit();
   projectModel.reset();
   inspectProject();
   configureAnalysis(workspace == settings.workspace ? settings.compilationDirectory : fs::path{});

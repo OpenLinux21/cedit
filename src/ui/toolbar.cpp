@@ -27,7 +27,7 @@ void App::buildToolbar() {
   toolbar = new Fl_Group(0, MENU_H, 1200, TOOLBAR_H);
   toolbar->box(FL_FLAT_BOX);
   int x = PAD;
-  constexpr Cmd actions[] = {CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_QUICK_OPEN,
+  constexpr Cmd actions[] = {CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_FIND, CMD_QUICK_OPEN,
                              CMD_SELECT_BUILD_CONFIGURATION, CMD_BUILD_TARGET, CMD_BUILD,
                              CMD_BUILD_RUN, CMD_DEBUG_START, CMD_CANCEL_BUILD};
   for (const auto action : actions) {
@@ -36,6 +36,7 @@ void App::buildToolbar() {
     auto *button = new Fl_Button(x, MENU_H + 2, width, TOOLBAR_H - 4);
     button->box(FL_THIN_UP_BOX);
     button->image(icon(*commandIcon(action)));
+    button->deimage(icon(*commandIcon(action), 16, true));
     if (choice) {
       button->align(FL_ALIGN_INSIDE | FL_ALIGN_LEFT | FL_ALIGN_CLIP | FL_ALIGN_IMAGE_NEXT_TO_TEXT);
     }

@@ -68,6 +68,8 @@ build variables independently of **Run Profiles**.
 |---|---|
 | Search and run a command | `Ctrl+Shift+P` |
 | Quick open by name or workspace-relative path | `Ctrl+P` |
+| Search symbols in the current C/C++ file | `Ctrl+Alt+O` |
+| Toggle folding at the current block header | `Ctrl+Shift+F12` |
 | Cycle focus through the file tree, editor and visible problems | `F6` / `Shift+F6` |
 | Check syntax now | `F7` |
 | Next / previous diagnostic | `F8` / `Shift+F8` |
@@ -83,6 +85,12 @@ build variables independently of **Run Profiles**.
 
 Use the arrow keys to select items, `Enter` to open or run, and `Esc` to
 close the picker. In the file tree, `Enter` also expands or collapses a directory.
+The tree follows the active file and shows Git status codes when Git is available.
+Drag editor tabs to reorder them, middle-click to close a tab, or right-click
+for tab actions. Click a directory in the breadcrumb to reveal it in the tree.
+Click the fold marker beside a C/C++ block to hide its interior lines. Editing
+restores the full buffer; jumps reveal any folded lines at their destination.
+Click the left edge of the editor gutter to toggle a breakpoint.
 Use **Change Shortcut** to set a binding such as `Ctrl+K` or `F9`; `None` clears
 it, and an empty entry restores the default. Layout, font, and language
 commands are also available from the command palette.

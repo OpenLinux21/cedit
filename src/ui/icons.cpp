@@ -12,11 +12,11 @@ struct Png { const unsigned char *data; int size; };
 
 struct CachedIcon {
   std::unique_ptr<Fl_PNG_Image> original;
-  std::map<int, std::unique_ptr<Fl_Image>> sizes;
+  std::map<std::pair<int, bool>, std::unique_ptr<Fl_Image>> variants;
 };
 }
 
-Fl_Image *icon(Icon id, int size) {
+Fl_Image *icon(Icon id, int size, bool disabled) {
   static std::array<CachedIcon, std::size(images)> cache;
   const auto index = static_cast<size_t>(id);
   auto &entry = cache[index];
@@ -25,9 +25,12 @@ Fl_Image *icon(Icon id, int size) {
     entry.original = std::make_unique<Fl_PNG_Image>(nullptr, png.data, png.size);
   }
   if (entry.original->fail()) return nullptr;
-  if (size == entry.original->w()) return entry.original.get();
-  auto &scaled = entry.sizes[size];
-  if (!scaled) scaled.reset(entry.original->copy(size, size));
+  if (!disabled && size == entry.original->w()) return entry.original.get();
+  auto &scaled = entry.variants[{size, disabled}];
+  if (!scaled) {
+    scaled.reset(entry.original->copy(size, size));
+    if (scaled && disabled) scaled->desaturate();
+  }
   return scaled.get();
 }
 
@@ -49,7 +52,8 @@ std::optional<Icon> commandIcon(Cmd command) {
     case CMD_NEW: case CMD_NEW_CPP: case CMD_TREE_NEW_MENU: return Icon::New;
     case CMD_OPEN: case CMD_WORKSPACE: return Icon::Folder;
     case CMD_SAVE: case CMD_SAVE_AS: case CMD_SAVE_ALL: return Icon::Save;
-    case CMD_FIND: case CMD_REPLACE: case CMD_QUICK_OPEN: return Icon::Find;
+    case CMD_FIND: case CMD_REPLACE: return Icon::Find;
+    case CMD_QUICK_OPEN: case CMD_FILE_SYMBOLS: return Icon::FindFile;
     case CMD_BUILD_PROFILE: case CMD_SELECT_BUILD_CONFIGURATION: case CMD_CONFIGURE_PROJECT:
       return Icon::Configuration;
     case CMD_BUILD_TARGET: return Icon::Target;

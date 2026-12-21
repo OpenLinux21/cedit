@@ -7,7 +7,7 @@ enum SyntaxStyle : char {
   Macro, Punctuation, EndStyles
 };
 
-inline constexpr int STYLE_BASE = EndStyles - Plain, STYLE_COUNT = 3 * STYLE_BASE;
+inline constexpr int STYLE_BASE = EndStyles - Plain, STYLE_COUNT = 4 * STYLE_BASE;
 static_assert(Plain + STYLE_COUNT - 1 <= 127, "FLTK style bytes must remain single-byte ASCII");
 
 enum class DiagnosticStyle { Error = 1, Warning = 2 };
