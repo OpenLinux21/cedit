@@ -2,6 +2,7 @@ add_library(cedit_files STATIC)
 add_library(cedit_process STATIC)
 add_library(cedit_language STATIC)
 add_library(cedit_project STATIC)
+add_library(cedit_debug STATIC)
 add_library(cedit_support STATIC)
 add_executable(cedit)
 
@@ -11,10 +12,11 @@ target_link_libraries(cedit_language PUBLIC cedit_files
     PRIVATE cedit_process Threads::Threads libclang nlohmann_json::nlohmann_json)
 target_link_libraries(cedit_support PUBLIC cedit_language cedit_project fltk::fltk
     PRIVATE nlohmann_json::nlohmann_json)
-target_link_libraries(cedit PRIVATE cedit_support)
+target_link_libraries(cedit PRIVATE cedit_support cedit_debug)
 set_target_properties(cedit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 
 add_subdirectory(app)
+add_subdirectory(debug)
 add_subdirectory(document)
 add_subdirectory(i18n)
 add_subdirectory(language)

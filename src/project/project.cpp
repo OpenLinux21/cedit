@@ -234,6 +234,11 @@ struct Jobs::State {
         if (version.success) tool.version = version.output.substr(0, first);
         if (std::string_view(name) == "make" && version.output.find("GNU Make") == std::string::npos)
           tool.version.clear();
+        if (std::string_view(name) == "gdb" && tool) {
+          const auto mi = execute(id, {{u8(tool.program), "--nx", "--interpreter=mi2", "--batch",
+                                        "-ex", "quit"}, root, {}}, false, false, 3s);
+          if (!mi.success || version.output.find("GNU gdb") == std::string::npos) tool.version.clear();
+        }
         if (std::string_view(name) == "cmake" && tool) {
           const auto caps = execute(id, {{u8(tool.program), "-E", "capabilities"}, root, {}}, false, false, 3s);
           const auto json = nlohmann::json::parse(caps.output, nullptr, false);
@@ -275,6 +280,10 @@ struct Jobs::State {
     };
     publish();
     if (request.action == Action::Inspect) return true;
+    if (request.action == Action::BuildDebug && !tools.at("gdb")) {
+      post(id, {Event::Kind::Output, "Tool unavailable: gdb"});
+      return false;
+    }
 
     const Execute run = [&](const Command &command, bool log) {
       return execute(id, command, log, false);
@@ -299,18 +308,28 @@ struct Jobs::State {
         success = adapter->configure(request, model, run);
       else {
         auto build = request;
-        if (request.action == Action::BuildRun && !request.run.target.empty())
+        if ((request.action == Action::BuildRun || request.action == Action::BuildDebug) &&
+            !request.run.target.empty())
           build.build.target = request.run.target;
         success = adapter->build(build, model, run);
       }
       publish();
-      if (!success || request.action != Action::BuildRun) return success;
+      if (!success || (request.action != Action::BuildRun && request.action != Action::BuildDebug))
+        return success;
     }
 
     const auto program = executable(request, model);
     if (program.empty()) {
       post(id, {Event::Kind::Output, "No unambiguous executable; select a target or set an executable in the run profile."});
       return false;
+    }
+    if (request.action == Action::BuildDebug) {
+      Event event{Event::Kind::DebugLaunch};
+      event.launch = std::make_shared<Launch>(
+          Launch{tools.at("gdb").program, program, resolve(request.root, request.run.directory),
+                 request.run.arguments, request.run.environment});
+      post(id, std::move(event));
+      return true;
     }
     Command command{{u8(program)}, resolve(request.root, request.run.directory), request.run.environment};
     command.arguments.insert(command.arguments.end(), request.run.arguments.begin(), request.run.arguments.end());

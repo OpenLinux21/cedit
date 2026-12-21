@@ -4,6 +4,7 @@
 #include "commands.hpp"
 #include "i18n.hpp"
 #include "settings.hpp"
+#include "debugger.hpp"
 
 static const int DEFAULT_FONT_SIZE = 14;
 Fl_Color displayColor(std::uint32_t rgb);
@@ -39,6 +40,12 @@ public:
   Fl_Hold_Browser *taskLog = nullptr;
   Fl_Box *taskStatus = nullptr;
   std::vector<project::Location> taskLocations;
+  debug::Debugger debugger;
+  debug::Status debugStatus = debug::Status::Idle;
+  debug::Event debugSnapshot{debug::Event::Kind::Snapshot};
+  std::vector<project::Location> breakpoints;
+  std::vector<debug::Breakpoint> installedBreakpoints;
+  bool debugActive() const;
 
   struct Node { fs::path path; bool dir; bool loaded; };
   std::map<const Fl_Tree_Item *, Node> nodes;
@@ -72,6 +79,8 @@ public:
   project::Request projectRequest(project::Action action);
   void inspectProject();
   void projectCommand(Cmd command);
+  void debugCommand(Cmd command);
+  void debugEvents();
   void showTaskLog();
   void appendTaskOutput(const std::string &text, project::Location location = {});
   void jumpToProjectLocation(const project::Location &location);

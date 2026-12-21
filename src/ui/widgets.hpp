@@ -42,6 +42,7 @@
 bool appKey();
 void statusChanged();
 bool currentDocDiags(const Editor *ed, const std::vector<Diag> *&out);
+std::vector<int> editorBreakpoints(const Editor *ed);
 
 class Editor : public Fl_Text_Editor {
 public:
@@ -72,7 +73,15 @@ public:
       int pos = buffer()->skip_lines(0, d.line - 1), X = 0, Y = 0;
       if (position_to_xy(pos, &X, &Y))
         fl_rectf(x() + 2, Y, 4, mMaxsize > 0 ? mMaxsize : textsize(),
-                 d.level == Level::Error ? fl_rgb_color(200, 0, 0) : fl_rgb_color(190, 120, 0));
+                  d.level == Level::Error ? fl_rgb_color(200, 0, 0) : fl_rgb_color(190, 120, 0));
+    }
+    for (int line : editorBreakpoints(this)) {
+      int X = 0, Y = 0;
+      const auto pos = buffer()->skip_lines(0, line - 1);
+      if (position_to_xy(pos, &X, &Y)) {
+        fl_color(fl_rgb_color(173, 43, 62));
+        fl_pie(x() + 7, Y + std::max(0, (textsize() - 8) / 2), 8, 8, 0, 360);
+      }
     }
     fl_pop_clip();
   }

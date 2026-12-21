@@ -1,4 +1,6 @@
 #include "commands.hpp"
+#include "child_process.hpp"
+#include "debugger.hpp"
 #include "fonts.hpp"
 #include "i18n.hpp"
 #include "language.hpp"
@@ -383,6 +385,105 @@ void projectTest(const fs::path &root) {
   jobs.submit(request);
   require(waitForJob(jobs).back().success, "can rebuild after cancellation");
 }
+
+void debugTest(const fs::path &root, const fs::path &gdb, const fs::path &compiler) {
+  const auto source = root / "debug example.c";
+  const auto program = root / "debug example";
+  write(source, "#include <stdio.h>\n#include <stdlib.h>\n"
+                "static int work(void) {\n  int count = 42;\n  return count;\n}\n"
+                "int main(int argc, char **argv) {\n  char input[80];\n  int local = work();\n"
+                "  if (!fgets(input, sizeof(input), stdin)) return 3;\n"
+                "  printf(\"%d %s %s %s\", local, argv[argc-1], getenv(\"TEST_MODE\"), input);\n"
+                "  return 0;\n}\n");
+  ChildProcess build;
+  require(build.start({u8(compiler), "-g", "-O0", u8(source), "-o", u8(program)}, root,
+                      {true, true, {}}), "spawn C compiler for GDB test");
+  const auto deadline = std::chrono::steady_clock::now() + 8s;
+  while (!build.finished() && std::chrono::steady_clock::now() < deadline) {
+    build.poll();
+    std::this_thread::sleep_for(10ms);
+  }
+  require(build.finished() && build.exit()->code == 0, "build a debuggable native executable");
+
+  debug::Debugger debugger;
+  const project::Launch launch{gdb, program, root, {"arg with spaces;$"},
+                               {{"TEST_MODE", "two words"}}};
+  debugger.start(launch, {{source, 5, 1}});
+  int stops = 0;
+  bool breakpoint = false, removed = false, stack = false, locals = false, exited = false;
+  std::string output;
+  auto poll = [&](auto onEvent) {
+    const auto until = std::chrono::steady_clock::now() + 12s;
+    while (std::chrono::steady_clock::now() < until) {
+      for (const auto &event : debugger.take()) {
+        output += event.text;
+        if (event.kind == debug::Event::Kind::State && event.status == debug::Status::Failed)
+          throw std::runtime_error(output);
+        onEvent(event);
+      }
+      if (exited) return;
+      std::this_thread::sleep_for(10ms);
+    }
+    throw std::runtime_error("GDB test timed out: " + output);
+  };
+  poll([&](const debug::Event &event) {
+    if (event.kind == debug::Event::Kind::Breakpoints) {
+      if (event.breakpoints.size() == 1) breakpoint = static_cast<bool>(event.breakpoints.front().resolved);
+      if (breakpoint && event.breakpoints.empty()) {
+        removed = true;
+        debugger.control(debug::Control::StepOut);
+      }
+    }
+    if (event.kind == debug::Event::Kind::Snapshot) {
+      ++stops;
+      if (stops == 1) {
+        require(event.location.file == source && event.location.line == 5, "stop at requested source line");
+        stack = event.stack.size() >= 2 && event.stack.front().function == "work";
+        locals = std::any_of(event.locals.begin(), event.locals.end(), [](const auto &item) {
+          return item.first == "count" && item.second == "42";
+        });
+        debugger.breakpoints({});
+      } else {
+        debugger.send("stdin line\n");
+        debugger.control(debug::Control::Continue);
+      }
+    }
+    if (event.kind == debug::Event::Kind::State && event.status == debug::Status::Exited) exited = true;
+  });
+  require(breakpoint && removed && stack && locals && stops == 2, "GDB breakpoint synchronization, stack, locals and step out");
+  if (output.find("42 arg with spaces;$ two words stdin line") == std::string::npos)
+    throw std::runtime_error("GDB inferior arguments, environment and terminal: " + output);
+
+  exited = false;
+  debugger.start(launch, {{source, 5, 1}});
+  poll([&](const debug::Event &event) {
+    if (event.kind == debug::Event::Kind::Snapshot) debugger.control(debug::Control::Stop);
+    if (event.kind == debug::Event::Kind::State && event.status == debug::Status::Exited) exited = true;
+  });
+}
+
+void bearTest(const fs::path &root) {
+  write(root / "Makefile", "all: source.o\nsource.o: source.c\n\t$(CC) -DTEST_CAPTURE -c source.c -o source.o\n");
+  write(root / "source.c", "int main(void) { return 0; }\n");
+  project::Jobs jobs;
+  project::Request request;
+  request.root = root;
+  request.action = project::Action::CaptureDatabase;
+  jobs.submit(request);
+  const auto events = waitForJob(jobs);
+  if (!events.back().success)
+    for (const auto &event : events) std::cerr << event.text << '\n';
+  require(events.back().success, "GNU Make build captured by real Bear");
+  std::ifstream input(root / "compile_commands.json");
+  const auto commands = nlohmann::json::parse(input);
+  require(commands.is_array() && commands.size() == 1 &&
+          commands[0].dump().find("-DTEST_CAPTURE") != std::string::npos, "Bear database has compile arguments");
+  write(root / "source.c", "#error failed\n");
+  jobs.submit(request);
+  require(!waitForJob(jobs).back().success, "failed Bear capture reports failure");
+  std::ifstream previous(root / "compile_commands.json");
+  require(commands == nlohmann::json::parse(previous), "failed capture keeps the last good database");
+}
 }
 
 int main(int argc, char **argv) {
@@ -390,12 +491,14 @@ int main(int argc, char **argv) {
   std::signal(SIGPIPE, SIG_IGN);
 #endif
   try {
-    require(argc == 2, "expected test case name");
+    require(argc >= 2, "expected test case name");
     const std::string test = argv[1];
     TestDirectory directory;
     if (test == "settings") settingsTest(directory.root);
     else if (test == "project") projectTest(directory.root);
     else if (test == "database") databaseTest(directory.root);
+    else if (test == "bear") bearTest(directory.root);
+    else if (test == "debug" && argc == 4) debugTest(directory.root, fromU8(argv[2]), fromU8(argv[3]));
     else if (test == "language" || test == "missing-clangd") languageTest(directory.root, test == "language");
     else throw std::runtime_error("unknown test case");
     return 0;

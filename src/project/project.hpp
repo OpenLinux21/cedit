@@ -12,7 +12,7 @@
 namespace project {
 
 enum class System { Auto, CMake, Make };
-enum class Action { Inspect, Configure, Build, CaptureDatabase, BuildRun, Run };
+enum class Action { Inspect, Configure, Build, CaptureDatabase, BuildRun, Run, BuildDebug };
 
 struct BuildProfile {
   System system = System::Auto;
@@ -62,14 +62,21 @@ struct Location {
   explicit operator bool() const { return line > 0 && !file.empty(); }
 };
 
+struct Launch {
+  fs::path debugger, program, directory;
+  std::vector<std::string> arguments;
+  std::map<std::string, std::string> environment;
+};
+
 struct Event {
-  enum class Kind { Output, Metadata, Finished };
+  enum class Kind { Output, Metadata, Finished, DebugLaunch };
   Kind kind;
   std::string text;
   Location location;
   std::shared_ptr<const Model> model;
   bool success = false, cancelled = false;
   std::chrono::milliseconds elapsed{};
+  std::shared_ptr<const Launch> launch;
 };
 
 struct Request {

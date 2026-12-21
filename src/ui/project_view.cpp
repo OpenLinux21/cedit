@@ -194,7 +194,10 @@ void App::showTaskLog() {
     input->when(FL_WHEN_ENTER_KEY_ALWAYS);
     input->callback([](Fl_Widget *widget, void *data) {
       auto &field = *static_cast<Fl_Input *>(widget);
-      static_cast<App *>(data)->projectJobs.send(std::string(field.value()) + '\n');
+      auto &app = *static_cast<App *>(data);
+      auto input = std::string(field.value()) + '\n';
+      if (app.debugActive()) app.debugger.send(std::move(input));
+      else if (app.projectBusy) app.projectJobs.send(std::move(input));
       field.value("");
     }, this);
     auto *cancel = new Fl_Button(704, 363, 108, 28, tr("Cancel Task"));
@@ -222,6 +225,7 @@ void App::appendTaskOutput(const std::string &text, project::Location location) 
 
 void App::projectTimer(void *data) {
   auto &app = *static_cast<App *>(data);
+  std::shared_ptr<const project::Launch> launch;
   for (const auto &event : app.projectJobs.take()) {
     switch (event.kind) {
       case project::Event::Kind::Output:
@@ -246,22 +250,31 @@ void App::projectTimer(void *data) {
         }
         app.projectBusy = false;
         break;
+      case project::Event::Kind::DebugLaunch:
+        launch = event.launch;
+        break;
     }
   }
+  if (launch) {
+    app.debugStatus = debug::Status::Starting;
+    app.debugger.start(*launch, app.breakpoints);
+  }
+  app.debugEvents();
   Fl::repeat_timeout(0.06, projectTimer, data);
 }
 
 void App::projectCommand(Cmd command) {
   if (workspace.empty()) return;
   if (command == CMD_CANCEL_BUILD) {
-    if (projectBusy) projectJobs.cancel();
+    if (debugActive()) debugCommand(CMD_DEBUG_STOP);
+    else if (projectBusy) projectJobs.cancel();
     return;
   }
   if (command == CMD_BUILD_LOG) {
     showTaskLog();
     return;
   }
-  if (projectBusy) {
+  if (projectBusy || debugActive()) {
     showTaskLog();
     return;
   }
@@ -310,6 +323,14 @@ void App::projectCommand(Cmd command) {
   if (command == CMD_CAPTURE_DATABASE) action = project::Action::CaptureDatabase;
   if (command == CMD_RUN) action = project::Action::Run;
   if (command == CMD_BUILD_RUN) action = project::Action::BuildRun;
+  if (command == CMD_DEBUG_START) {
+#ifdef _WIN32
+    error(tr("Debug"), tr("GDB program terminals are unavailable on this platform."));
+    return;
+#else
+    action = project::Action::BuildDebug;
+#endif
+  }
   if (action != project::Action::Run) {
     saveAll();
     if (std::any_of(docs.begin(), docs.end(), [](const auto &doc) { return doc->modified; })) return;

@@ -36,6 +36,7 @@ int main(int argc, char **argv) {
   int rc = Fl::run();
   Fl::remove_timeout(App::projectTimer, &app);
   app.projectJobs.stop();
+  app.debugger.stop();
   app.analysis.stop();
   return rc;
 }

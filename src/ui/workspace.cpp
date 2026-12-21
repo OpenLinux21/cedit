@@ -118,6 +118,9 @@ bool App::setWorkspace(const fs::path &p) {
     error(tr("Cannot open workspace"), message("{0}\nNot an accessible directory", {u8(p)}));
     return false;
   }
+  if (debugActive()) debugCommand(CMD_DEBUG_STOP);
+  breakpoints.clear();
+  installedBreakpoints.clear();
   workspace = abs;
   projectModel.reset();
   inspectProject();

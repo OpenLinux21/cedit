@@ -183,8 +183,13 @@ void App::command(Cmd c) {
     case CMD_BUILD_PROFILE: case CMD_BUILD_TARGET: case CMD_PROJECT_INFO:
     case CMD_CONFIGURE_PROJECT: case CMD_BUILD: case CMD_CAPTURE_DATABASE:
     case CMD_BUILD_LOG: case CMD_CANCEL_BUILD: case CMD_RUN_PROFILE:
-    case CMD_RUN: case CMD_BUILD_RUN:
+    case CMD_RUN: case CMD_BUILD_RUN: case CMD_DEBUG_START:
       projectCommand(c);
+      break;
+    case CMD_DEBUG_CONTINUE: case CMD_DEBUG_PAUSE: case CMD_DEBUG_NEXT: case CMD_DEBUG_STEP:
+    case CMD_DEBUG_FINISH: case CMD_DEBUG_STOP: case CMD_DEBUG_BREAKPOINT: case CMD_DEBUG_INSPECT:
+    case CMD_DEBUG_BREAKPOINTS:
+      debugCommand(c);
       break;
   }
   updateStatus();
