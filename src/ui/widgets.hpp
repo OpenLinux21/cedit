@@ -156,6 +156,8 @@ static const int PAD = 6, MENU_H = 28, STATUS_H = 26, TAB_H = 28, HEADER_H = 26;
 class Body : public Fl_Group {
 public:
   Fl_Tree *tree = nullptr;
+  Fl_Box *treeTitle = nullptr;
+  Fl_Button *treeNew = nullptr;
   Splitter *vsplit = nullptr, *hsplit = nullptr;
   Fl_Tabs *tabs = nullptr;
   Fl_Box *welcome = nullptr;
@@ -175,7 +177,9 @@ public:
     int ph = collapsed ? HEADER_H : std::max(90, std::min(panelH, h() - 180));
     int top = h() - ph - PAD;
     int X = x() + PAD, ex = X + tw + PAD, ew = inner - tw - PAD;
-    tree->resize(X, y(), tw, top);
+    treeTitle->resize(X, y(), tw - HEADER_H, HEADER_H);
+    treeNew->resize(X + tw - HEADER_H, y(), HEADER_H, HEADER_H);
+    tree->resize(X, y() + HEADER_H, tw, top - HEADER_H);
     vsplit->resize(X + tw, y(), PAD, top);
     tabs->resize(ex, y(), ew, top);
     welcome->resize(ex, y(), ew, top);
@@ -193,8 +197,27 @@ public:
 class Tree : public Fl_Tree {
 public:
   std::function<void(Fl_Tree_Item *)> onEnter;
+  std::function<void(Fl_Tree_Item *, bool)> onContext;
   using Fl_Tree::Fl_Tree;
   int handle(int e) override {
+    if (e == FL_PUSH && !(_vscroll->visible() && Fl::event_inside(_vscroll)) &&
+        !(_hscroll->visible() && Fl::event_inside(_hscroll))) {
+      auto *item = find_clicked(1);
+      if (Fl::event_button() == FL_RIGHT_MOUSE) {
+        take_focus();
+        if (onContext) onContext(item, true);
+        return 1;
+      }
+      if (Fl::event_button() == FL_LEFT_MOUSE && !item) {
+        deselect_all(nullptr, 0);
+        set_item_focus(nullptr);
+        redraw();
+      }
+    }
+    if (e == FL_KEYBOARD && Fl::event_key() == FL_Menu) {
+      if (onContext) onContext(first_selected_item(), false);
+      return 1;
+    }
     if (e == FL_KEYBOARD && appKey()) return 1;
     if (e == FL_KEYBOARD && (Fl::event_key() == FL_Enter || Fl::event_key() == FL_KP_Enter)) {
       if (Fl_Tree_Item *it = get_item_focus()) {

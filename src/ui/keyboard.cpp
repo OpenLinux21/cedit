@@ -6,6 +6,12 @@
 #include <future>
 
 bool App::commandAvailable(Cmd command) {
+  if (treeCommand(command)) return fileTreeCommandAvailable(command);
+  if (treeOperation && (command == CMD_SAVE || command == CMD_SAVE_AS || command == CMD_SAVE_ALL ||
+                        command == CMD_WORKSPACE || command == CMD_QUIT)) return false;
+  if (Fl::focus() == body->tree && (command == CMD_CUT || command == CMD_COPY || command == CMD_PASTE))
+    return fileTreeCommandAvailable(command == CMD_CUT ? CMD_TREE_CUT :
+                                    command == CMD_COPY ? CMD_TREE_COPY : CMD_TREE_PASTE);
   if (command == CMD_NEXT_PROBLEM || command == CMD_PREV_PROBLEM) return !shown.empty();
   for (const auto &spec : commandSpecs())
     if (spec.command == command) return !spec.needsDocument || current();

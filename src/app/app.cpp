@@ -17,6 +17,15 @@ void App::build() {
   buildMenu();
 
   body = new Body(0, MENU_H + PAD, 1200, 800 - MENU_H - STATUS_H - PAD);
+  body->treeTitle = new Fl_Box(FL_THIN_UP_BOX, 0, 0, 10, 10, tr("File Tree"));
+  body->treeTitle->align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
+  body->treeNew = new Fl_Button(0, 0, 10, 10, "+");
+  body->treeNew->box(FL_THIN_UP_BOX);
+  body->treeNew->tooltip(tr("New workspace file or directory"));
+  body->treeNew->callback([](Fl_Widget *, void *p) {
+    if (Fl::event() != FL_RELEASE || Fl::event_button() == FL_LEFT_MOUSE)
+      static_cast<App *>(p)->command(CMD_TREE_NEW_MENU);
+  }, this);
   body->tree = new Tree(0, 0, 10, 10);
   body->vsplit = new Splitter(true);
   body->tabs = new DocumentTabs(0, 0, 100, 100);
@@ -53,6 +62,7 @@ void App::build() {
   tree->box(FL_DOWN_BOX);
   tree->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->treeEvent(); }, this);
   tree->onEnter = [this](Fl_Tree_Item *it) { activate(it, true); };
+  tree->onContext = [this](Fl_Tree_Item *it, bool pointer) { treeMenu(it, pointer); };
 
   body->tabs->handle_overflow(Fl_Tabs::OVERFLOW_PULLDOWN);
   body->tabs->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->tabChanged(); }, this);
@@ -78,6 +88,7 @@ void App::build() {
 
   buildFindDialog();
   Fl::add_timeout(0.06, projectTimer, this);
+  Fl::add_timeout(0.06, treeTimer, this);
   applyAppearance();
   body->layout();
   refreshAll();
@@ -116,6 +127,10 @@ void App::setToggle(Cmd c, bool on) {
 
 void App::command(Cmd c) {
   if (!commandAvailable(c)) return;
+  if (treeCommand(c)) {
+    fileTreeCommand(c);
+    return;
+  }
   Doc *d = current();
   switch (c) {
     case CMD_WORKSPACE: chooseWorkspace(); break;
@@ -130,9 +145,16 @@ void App::command(Cmd c) {
     case CMD_QUIT: quit(); break;
     case CMD_UNDO: if (d) Fl_Text_Editor::kf_undo(0, d->editor); break;
     case CMD_REDO: if (d) Fl_Text_Editor::kf_redo(0, d->editor); break;
-    case CMD_CUT: if (d) Fl_Text_Editor::kf_cut(0, d->editor); break;
-    case CMD_COPY: if (d) Fl_Text_Editor::kf_copy(0, d->editor); break;
-    case CMD_PASTE: if (d) Fl_Text_Editor::kf_paste(0, d->editor); break;
+    case CMD_CUT: case CMD_COPY: case CMD_PASTE:
+      if (Fl::focus() == body->tree) {
+        const auto action = c == CMD_CUT ? CMD_TREE_CUT : c == CMD_COPY ? CMD_TREE_COPY : CMD_TREE_PASTE;
+        if (fileTreeCommandAvailable(action)) fileTreeCommand(action);
+      } else if (d) {
+        if (c == CMD_CUT) Fl_Text_Editor::kf_cut(0, d->editor);
+        else if (c == CMD_COPY) Fl_Text_Editor::kf_copy(0, d->editor);
+        else Fl_Text_Editor::kf_paste(0, d->editor);
+      }
+      break;
     case CMD_SELECT_ALL: if (d) Fl_Text_Editor::kf_select_all(0, d->editor); break;
     case CMD_FIND: showFind(false); break;
     case CMD_REPLACE: showFind(true); break;
@@ -191,6 +213,7 @@ void App::command(Cmd c) {
     case CMD_DEBUG_BREAKPOINTS:
       debugCommand(c);
       break;
+    default: break; // file tree commands are dispatched above
   }
   updateStatus();
 }
@@ -223,6 +246,7 @@ bool appKey() {
     return true;
   }
   for (const auto &spec : commandSpecs()) {
+    if (treeCommand(spec.command) && Fl::focus() != app->body->tree) continue;
     const auto key = app->bindings.shortcut(spec.command);
     if (!key || !Fl::test_shortcut(key)) continue;
     if (app->commandAvailable(spec.command)) app->command(spec.command);

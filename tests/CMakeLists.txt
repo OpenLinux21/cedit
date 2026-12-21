@@ -3,6 +3,8 @@ target_sources(cedit_tests PRIVATE cedit_tests.cpp)
 target_link_libraries(cedit_tests PRIVATE cedit_support cedit_debug nlohmann_json::nlohmann_json Threads::Threads)
 
 add_test(NAME settings-and-commands COMMAND cedit_tests settings)
+add_test(NAME workspace-files COMMAND cedit_tests workspace)
+set_tests_properties(workspace-files PROPERTIES TIMEOUT 20)
 find_program(CEDIT_CLANGD clangd)
 if(CEDIT_CLANGD)
     add_test(NAME clangd-and-libclang COMMAND cedit_tests language)

@@ -2,84 +2,211 @@
 
 void App::forgetChildren(Fl_Tree_Item *it) {
   for (int i = 0; i < it->children(); ++i) {
-    forgetChildren(it->child(i));
-    nodes.erase(it->child(i));
+    auto *child = it->child(i);
+    forgetChildren(child);
+    const auto node = nodes.find(child);
+    if (node == nodes.end()) continue;
+    if (node->second.loaded) treeMonitor->forget(node->second.path);
+    treeItems.erase(node->second.path);
+    nodes.erase(node);
   }
 }
 
-void App::populate(Fl_Tree_Item *item) {
-  Node &node = nodes[item];
-  Fl_Tree *tree = body->tree;
-  forgetChildren(item);
-  tree->clear_children(item);
-  node.loaded = true;
-  struct E { std::string name, key; fs::path path; bool dir; };
-  std::vector<E> entries;
-  std::error_code ec;
-  fs::directory_iterator it(node.path, fs::directory_options::skip_permission_denied, ec), end;
-  for (; !ec && it != end; it.increment(ec)) {
-    std::error_code e2;
-    std::string name = u8(it->path().filename());
-    entries.push_back({name, lowerAscii(name), it->path(), it->is_directory(e2)});
+void App::removeTreeItem(Fl_Tree_Item *item) {
+  auto *tree = body->tree;
+  for (auto *ancestor = tree->get_item_focus(); ancestor; ancestor = ancestor->parent()) {
+    if (ancestor != item) continue;
+    tree->set_item_focus(item->parent());
+    break;
   }
-  if (ec) tree->add(item, message("(unreadable: {0})", {ec.message()}).c_str());
-  std::sort(entries.begin(), entries.end(), [](const E &a, const E &b) {
-    if (a.dir != b.dir) return a.dir;
-    if (a.key != b.key) return a.key < b.key;
-    return a.name < b.name;
-  });
-  for (const E &e : entries) {
-    Fl_Tree_Item *child = tree->add(item, e.name.c_str());
-    nodes[child] = {e.path, e.dir, false};
-    if (e.dir) {
-      tree->add(child, "..."); // placeholder; read when expanded
-      tree->close(child, 0);
+  const auto node = nodes.find(item);
+  if (node != nodes.end()) {
+    forgetChildren(item);
+    if (node->second.loaded) treeMonitor->forget(node->second.path);
+    treeItems.erase(node->second.path);
+    nodes.erase(node);
+  }
+  tree->remove(item);
+}
+
+void App::requestDirectory(Fl_Tree_Item *item) {
+  const auto node = nodes.find(item);
+  if (node == nodes.end() || !node->second.dir) return;
+  node->second.loaded = true;
+  treeMonitor->refresh(node->second.path);
+}
+
+bool App::applyListing(const fs::path &directory, const workspace_files::Listing &listing) {
+  const auto found = treeItems.find(directory);
+  if (found == treeItems.end()) return false;
+  auto *parent = found->second;
+  auto *tree = body->tree;
+  if (listing.error && listing.error != std::errc::no_such_file_or_directory &&
+      listing.error != std::errc::not_a_directory) {
+    // Keep an existing view on a transient failure; only label an empty branch.
+    if (parent->children() == 0) {
+      tree->add(parent, tr("(Unreadable directory)"));
+      return true;
     }
-  }
-  tree->redraw();
-}
-
-void App::collectOpen(Fl_Tree_Item *it, std::set<std::string> &open) {
-  auto n = nodes.find(it);
-  if (n != nodes.end() && n->second.dir && it->is_open()) open.insert(u8(n->second.path));
-  for (int i = 0; i < it->children(); ++i) collectOpen(it->child(i), open);
-}
-
-void App::restoreOpen(Fl_Tree_Item *it, const std::set<std::string> &open) {
-  for (int i = 0; i < it->children(); ++i) {
-    Fl_Tree_Item *c = it->child(i);
-    auto n = nodes.find(c);
-    if (n != nodes.end() && n->second.dir && open.count(u8(n->second.path))) {
-      populate(c);
-      body->tree->open(c, 0);
-      restoreOpen(c, open);
+    if (parent->children() == 1 && !nodes.count(parent->child(0)) &&
+             std::string_view(parent->child(0)->label()) != tr("(Unreadable directory)")) {
+      parent->child(0)->label(tr("(Unreadable directory)"));
+      return true;
     }
+    return false;
   }
+
+  std::map<fs::path, bool> desired;
+  if (!listing.error)
+    for (const auto &entry : listing.entries) desired.emplace(entry.path, entry.directory);
+  bool changed = false;
+  auto *selected = tree->first_selected_item();
+  bool selectionRemoved = false;
+  for (int i = parent->children() - 1; i >= 0; --i) {
+    auto *child = parent->child(i);
+    const auto node = nodes.find(child);
+    if (node != nodes.end()) {
+      const auto wanted = desired.find(node->second.path);
+      if (wanted != desired.end() && wanted->second == node->second.dir) continue;
+      for (auto *ancestor = selected; ancestor; ancestor = ancestor->parent()) {
+        if (ancestor != child) continue;
+        selectionRemoved = true;
+        selected = nullptr;
+        break;
+      }
+    }
+    removeTreeItem(child);
+    changed = true;
+  }
+  if (selectionRemoved) tree->select_only(parent, 0);
+
+  std::map<Fl_Tree_Item *, int> positions;
+  for (int i = 0; i < parent->children(); ++i) positions.emplace(parent->child(i), i);
+  int index = 0;
+  if (!listing.error) for (const auto &entry : listing.entries) {
+    const auto existing = treeItems.find(entry.path);
+    Fl_Tree_Item *child;
+    if (existing == treeItems.end()) {
+      const auto end = parent->children();
+      child = tree->insert(parent, entry.name.c_str(), end);
+      nodes.emplace(child, Node{entry.path, entry.directory, false});
+      treeItems.emplace(entry.path, child);
+      if (entry.directory) {
+        tree->add(child, "…");
+        tree->close(child, 0);
+      }
+      positions.emplace(child, end);
+      changed = true;
+    } else {
+      child = existing->second;
+    }
+    const auto before = positions.at(child);
+    if (before != index) {
+      positions[parent->child(index)] = before;
+      parent->swap_children(index, before);
+      changed = true;
+    }
+    positions.erase(child);
+    ++index;
+  }
+  return changed;
 }
 
-void App::loadTree(const std::set<std::string> &open) {
-  Fl_Tree *tree = body->tree;
+void App::loadTree() {
+  auto *tree = body->tree;
   tree->clear();
   nodes.clear();
+  treeItems.clear();
+  treeClipboard.clear();
+  treeCut = false;
+  treeMonitor = std::make_unique<workspace_files::Monitor>();
   std::string name = u8(workspace.filename());
   if (name.empty()) name = u8(workspace);
-  Fl_Tree_Item *root = tree->add("root");
+  // Adding a child creates FLTK's implicit root after clear().
+  tree->remove(tree->add("…"));
   tree->root_label(name.c_str());
-  // use the real root node for the workspace
-  tree->remove(root);
-  root = tree->root();
+  auto *root = tree->root();
   nodes[root] = {workspace, true, false};
-  populate(root);
-  restoreOpen(root, open);
-  tree->redraw();
+  treeItems[workspace] = root;
+  tree->set_item_focus(nullptr);
+  tree->vposition(0);
+  tree->hposition(0);
+  requestDirectory(root);
 }
 
-void App::refreshTree() {
-  std::set<std::string> open;
-  if (body->tree->root()) collectOpen(body->tree->root(), open);
-  int scroll = body->tree->vposition();
-  loadTree(open);
-  body->tree->vposition(scroll);
+void App::refreshTree(const fs::path &directory) {
+  if (!treeMonitor) return;
+  if (!directory.empty()) {
+    const auto item = treeItems.find(directory);
+    if (item != treeItems.end() && nodes.at(item->second).loaded) requestDirectory(item->second);
+    return;
+  }
+  for (const auto &[path, item] : treeItems)
+    if (nodes.at(item).loaded) treeMonitor->refresh(path);
+}
+
+void App::updateTreePaths(Fl_Tree_Item *item, const fs::path &path) {
+  auto &node = nodes.at(item);
+  treeItems.erase(node.path);
+  if (node.loaded) treeMonitor->forget(node.path);
+  node.path = path;
+  treeItems[path] = item;
+  if (node.loaded) requestDirectory(item);
+  for (int i = 0; i < item->children(); ++i) {
+    auto *child = item->child(i);
+    const auto found = nodes.find(child);
+    if (found != nodes.end()) updateTreePaths(child, path / found->second.path.filename());
+  }
+}
+
+void App::moveTreeItem(const fs::path &from, const fs::path &to) {
+  const auto source = treeItems.find(from);
+  const auto destination = treeItems.find(to.parent_path());
+  if (source == treeItems.end() || destination == treeItems.end()) return;
+  auto *item = source->second;
+  auto *parent = destination->second;
+  const auto replaced = treeItems.find(to);
+  if (replaced != treeItems.end() && replaced->second != item) removeTreeItem(replaced->second);
+  if (item->parent() != parent && item->move_into(parent, parent->children()) != 0) return;
+  item->label(u8(to.filename()).c_str());
+  updateTreePaths(item, to);
+  requestDirectory(parent);
+  body->tree->recalc_tree();
+  body->tree->redraw();
+}
+
+void App::treeTimer(void *data) {
+  auto &app = *static_cast<App *>(data);
+  Fl::repeat_timeout(0.06, treeTimer, data);
+  if (app.treePrompt || (Fl::modal() && Fl::modal() != app.win)) return;
+  app.finishTreeOperation();
+  if (!app.treeMonitor || app.treeOperation) return;
+  const auto changes = app.treeMonitor->take();
+  if (changes.empty()) return;
+  auto *tree = app.body->tree;
+  fs::path anchor;
+  int anchorOffset = 0;
+  if (tree->vposition() > 0) {
+    for (auto *item = tree->first_visible_item(); item; item = tree->next_visible_item(item, FL_Down)) {
+      if (item->y() + item->h() <= tree->y()) continue;
+      const auto node = app.nodes.find(item);
+      if (node == app.nodes.end()) continue;
+      anchor = node->second.path;
+      anchorOffset = item->y() - tree->y();
+      break;
+    }
+  }
+  bool changed = false;
+  // Process parents first; removing a branch invalidates any queued child listing.
+  for (const auto &[path, listing] : changes) changed = app.applyListing(path, listing) || changed;
+  if (!changed) return;
+  tree->recalc_tree();
+  const auto item = app.treeItems.find(anchor);
+  if (item != app.treeItems.end()) {
+    tree->calc_tree();
+    tree->show_item(item->second, anchorOffset);
+  }
+  tree->redraw();
 }
 
 void App::activate(Fl_Tree_Item *item, bool toggleDir) {
@@ -100,18 +227,20 @@ void App::treeEvent() {
   switch (tree->callback_reason()) {
     case FL_TREE_REASON_OPENED: {
       auto n = nodes.find(item);
-      if (n != nodes.end() && !n->second.loaded) populate(item);
+      if (n != nodes.end() && !n->second.loaded) requestDirectory(item);
       break;
     }
     case FL_TREE_REASON_SELECTED:
     case FL_TREE_REASON_RESELECTED:
-      if (Fl::event() != FL_KEYBOARD) activate(item, true);
+      if (Fl::event() == FL_PUSH && Fl::event_button() == FL_LEFT_MOUSE && Fl::event_clicks())
+        activate(item, true);
       break;
     default: break;
   }
 }
 
 bool App::setWorkspace(const fs::path &p) {
+  if (treeOperation) return false;
   std::error_code ec;
   fs::path abs = fs::canonical(p, ec);
   if (ec || !fs::is_directory(abs, ec)) {
@@ -125,7 +254,7 @@ bool App::setWorkspace(const fs::path &p) {
   projectModel.reset();
   inspectProject();
   configureAnalysis(workspace == settings.workspace ? settings.compilationDirectory : fs::path{});
-  loadTree({});
+  loadTree();
   updateStatus();
   return true;
 }
@@ -184,6 +313,7 @@ void App::chooseDatabase() {
 }
 
 void App::chooseWorkspace() {
+  if (treeOperation) return;
   Fl_Native_File_Chooser fc(Fl_Native_File_Chooser::BROWSE_DIRECTORY);
   fc.title(tr("Open Workspace"));
   std::string dir = u8(workspace);

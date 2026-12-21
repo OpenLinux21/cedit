@@ -65,8 +65,12 @@ void App::applyAppearance() {
   menu->textcolor(fl_contrast(FL_FOREGROUND_COLOR, menuBg));
   menu->selection_color(selection);
   body->tree->color(treeBg);
+  body->treeTitle->color(treeBg);
+  body->treeNew->color(treeBg);
   body->tree->selection_color(selection);
   const auto treeText = fl_contrast(FL_FOREGROUND_COLOR, treeBg);
+  body->treeTitle->labelcolor(treeText);
+  body->treeNew->labelcolor(treeText);
   body->tree->item_labelfgcolor(treeText);
   for (auto *item = body->tree->first(); item; item = body->tree->next(item))
     item->labelcolor(treeText);

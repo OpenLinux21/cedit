@@ -5,6 +5,9 @@
 #include "i18n.hpp"
 #include "settings.hpp"
 #include "debugger.hpp"
+#include "workspace_files.hpp"
+
+#include <future>
 
 static const int DEFAULT_FONT_SIZE = 14;
 Fl_Color displayColor(std::uint32_t rgb);
@@ -49,6 +52,17 @@ public:
 
   struct Node { fs::path path; bool dir; bool loaded; };
   std::map<const Fl_Tree_Item *, Node> nodes;
+  std::map<fs::path, Fl_Tree_Item *> treeItems;
+  std::unique_ptr<workspace_files::Monitor> treeMonitor;
+  fs::path treeClipboard;
+  bool treeCut = false;
+  struct TreeOperation {
+    workspace_files::Action action;
+    fs::path source, target;
+    std::future<workspace_files::Result> result;
+  };
+  std::optional<TreeOperation> treeOperation;
+  bool treePrompt = false;
   std::vector<Diag> shown; // entries matching the rows of the problem panel
 
   Fl_Double_Window *findWin = nullptr;
@@ -175,16 +189,21 @@ public:
 
   // ---------------------------------------------------------- Directory tree
   void forgetChildren(Fl_Tree_Item *it);
+  void removeTreeItem(Fl_Tree_Item *item);
 
-  void populate(Fl_Tree_Item *item);
-
-  void collectOpen(Fl_Tree_Item *it, std::set<std::string> &open);
-
-  void restoreOpen(Fl_Tree_Item *it, const std::set<std::string> &open);
-
-  void loadTree(const std::set<std::string> &open);
-
-  void refreshTree();
+  void requestDirectory(Fl_Tree_Item *item);
+  bool applyListing(const fs::path &directory, const workspace_files::Listing &listing);
+  void loadTree();
+  void refreshTree(const fs::path &directory = {});
+  void moveTreeItem(const fs::path &from, const fs::path &to);
+  void updateTreePaths(Fl_Tree_Item *item, const fs::path &path);
+  static void treeTimer(void *app);
+  void treeMenu(Fl_Tree_Item *item, bool pointer, bool newOnly = false);
+  void fileTreeCommand(Cmd command);
+  bool fileTreeCommandAvailable(Cmd command);
+  void finishTreeOperation();
+  void moveOpenDocuments(const fs::path &from, const fs::path &to);
+  void reconcileDeletedDocuments(const fs::path &from);
 
   void activate(Fl_Tree_Item *item, bool toggleDir);
 

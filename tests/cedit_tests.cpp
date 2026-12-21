@@ -5,6 +5,7 @@
 #include "i18n.hpp"
 #include "language.hpp"
 #include "settings.hpp"
+#include "workspace_files.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -54,6 +55,72 @@ void write(const fs::path &path, const std::string &text) {
   file << text;
   file.close();
   require(static_cast<bool>(file), "write fixture");
+}
+
+void workspaceTest(const fs::path &root) {
+  using namespace workspace_files;
+  require(validName(u8"单元.cpp") && !validName("../unit.cpp") && !validName(".") &&
+          !validName("a\\b") && !validName(""), "validate a single file name");
+#ifdef _WIN32
+  require(!validName("COM1.txt") && !validName("name.") && !validName("NUL"),
+          "reject Windows device names and trailing dots");
+#endif
+  const auto workspace = root / "workspace", source = workspace / fromU8(u8"源码");
+  const auto file = source / fromU8(u8"单元.cpp"), renamed = source / fromU8(u8"单元.CPP");
+  require(!perform(Action::Directory, {}, workspace).error && !perform(Action::Directory, {}, source).error,
+          "create workspace directories");
+  require(!perform(Action::File, {}, file).error && fs::file_size(file) == 0, "create a UTF-8 file");
+  write(file, "preserve");
+  require(perform(Action::File, {}, file).error == std::errc::file_exists && fs::file_size(file) == 8,
+          "new file never truncates an existing file");
+  require(!perform(Action::Move, file, renamed).error && fs::file_size(renamed) == 8,
+          "case-only rename of a UTF-8 file");
+  const auto occupied = source / "occupied";
+  write(occupied, "existing");
+  require(perform(Action::Move, renamed, occupied).error == std::errc::file_exists &&
+          fs::exists(renamed) && fs::file_size(occupied) == 8, "move never replaces a collision");
+  require(perform(Action::Copy, source, source / "recursive").error == std::errc::invalid_argument,
+          "directory cannot be copied into itself");
+
+  Monitor monitor;
+  monitor.refresh(workspace);
+  const auto observed = [&](const fs::path &path, const fs::path &entry, bool exists) {
+    const auto until = std::chrono::steady_clock::now() + 4s;
+    do {
+      auto changed = monitor.take();
+      const auto listing = changed.find(path);
+      if (listing != changed.end() && !listing->second.error) {
+        const auto &entries = listing->second.entries;
+        const bool present = std::any_of(entries.begin(), entries.end(), [&](const Entry &item) {
+          return item.path == entry;
+        });
+        if (present == exists) return true;
+      }
+      std::this_thread::sleep_for(15ms);
+    } while (std::chrono::steady_clock::now() < until);
+    return false;
+  };
+  require(observed(workspace, source, true), "load initial listing");
+  const auto copy = workspace / "copy", moved = workspace / "moved";
+  require(!perform(Action::Copy, source, copy).error && fs::file_size(copy / renamed.filename()) == 8,
+          "copy a populated directory");
+  require(observed(workspace, copy, true), "watch reports a directory added without a manual refresh");
+  require(!perform(Action::Move, copy, moved).error && fs::exists(moved / renamed.filename()),
+          "move a populated directory");
+  require(observed(workspace, moved, true), "watch reports a renamed directory");
+  monitor.refresh(moved);
+  require(observed(moved, moved / renamed.filename(), true), "watch loaded subtree");
+  const auto external = moved / "external.c";
+  write(external, "int external;");
+  require(observed(moved, external, true), "observe external file creation");
+  fs::remove(external);
+  require(observed(moved, external, false), "observe external file removal");
+  const auto outside = root / "outside";
+  write(outside / "keep", "preserve");
+  std::error_code linkError;
+  fs::create_directory_symlink(outside, moved / "link", linkError);
+  require(!perform(Action::Delete, moved).error && fs::exists(outside / "keep") && !fs::exists(moved),
+          "recursive delete does not follow directory links");
 }
 
 void settingsTest(const fs::path &root) {
@@ -512,6 +579,7 @@ int main(int argc, char **argv) {
     const std::string test = argv[1];
     TestDirectory directory;
     if (test == "settings") settingsTest(directory.root);
+    else if (test == "workspace") workspaceTest(directory.root);
     else if (test == "project") projectTest(directory.root);
     else if (test == "database") databaseTest(directory.root);
     else if (test == "bear") bearTest(directory.root);

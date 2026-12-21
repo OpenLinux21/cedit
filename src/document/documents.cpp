@@ -1,5 +1,21 @@
 #include "app.hpp"
 
+namespace {
+fs::path documentPath(const fs::path &path) {
+  std::error_code ec;
+  const auto absolute = fs::absolute(path, ec).lexically_normal();
+  if (ec) return absolute;
+  // Keep the identity of a symlink selected as a file, but normalize aliases
+  // of its parent so workspace operations find the corresponding Session.
+  if (fs::is_regular_file(fs::symlink_status(absolute, ec))) {
+    const auto real = fs::canonical(absolute, ec);
+    if (!ec) return real;
+  }
+  const auto parent = fs::canonical(absolute.parent_path(), ec);
+  return ec ? absolute : parent / absolute.filename();
+}
+}
+
 std::string Doc::content() const {
   std::unique_ptr<char, decltype(&std::free)> bytes(text->text(), std::free);
   return std::string(bytes.get(), static_cast<size_t>(text->length()));
@@ -102,7 +118,7 @@ void App::newDoc(SourceLanguage language) { addDoc(fs::path(), FileData(), langu
 
 bool App::openFile(const fs::path &p) {
   std::error_code ec;
-  fs::path abs = fs::absolute(p, ec).lexically_normal();
+  const auto abs = documentPath(p);
   for (auto &d : docs)
     if (!d->path.empty() && samePath(d->path, abs)) {
       selectDoc(*d);
@@ -135,6 +151,7 @@ void App::chooseOpen() {
 }
 
 bool App::writeDoc(Doc &d, const fs::path &path) {
+  if (treeOperation) return false;
   std::string text = d.content();
   std::string out = d.bom ? "\xEF\xBB\xBF" : "";
   if (d.crlf) {
@@ -178,6 +195,7 @@ bool App::writeDoc(Doc &d, const fs::path &path) {
 }
 
 bool App::save(Doc &d) {
+  if (treeOperation) return false;
   if (d.path.empty()) return saveAs(d);
   std::error_code ec;
   auto now = fs::last_write_time(d.path, ec);
@@ -191,6 +209,7 @@ bool App::save(Doc &d) {
 }
 
 bool App::saveAs(Doc &d) {
+  if (treeOperation) return false;
   Fl_Native_File_Chooser fc(Fl_Native_File_Chooser::BROWSE_SAVE_FILE);
   fc.title(tr("Save As"));
   fc.options(Fl_Native_File_Chooser::SAVEAS_CONFIRM | Fl_Native_File_Chooser::NEW_FOLDER);
@@ -198,7 +217,11 @@ bool App::saveAs(Doc &d) {
                               {tr("C/C++ sources"), tr("All files")});
   fc.filter(filter.c_str());
   std::string dir = u8(d.path.empty() ? workspace : d.path.parent_path());
-  std::string name = d.path.empty() ? d.untitled + (d.language() == SourceLanguage::Cpp ? ".cpp" : ".c") : d.name();
+  auto name = d.name();
+  if (d.path.empty() && !fromU8(name).has_extension()) {
+    if (d.language() == SourceLanguage::C) name += ".c";
+    if (d.language() == SourceLanguage::Cpp) name += ".cpp";
+  }
   fc.directory(dir.c_str());
   fc.preset_file(name.c_str());
   int r = fc.show();
@@ -206,15 +229,14 @@ bool App::saveAs(Doc &d) {
     if (r < 0) error(tr("Save As failed"), fc.errmsg());
     return false;
   }
-  std::error_code ec;
-  fs::path p = fs::absolute(fromU8(fc.filename()), ec).lexically_normal();
+  const auto p = documentPath(fromU8(fc.filename()));
   for (auto &other : docs)
     if (other.get() != &d && !other->path.empty() && samePath(other->path, p)) {
       error(tr("Save As failed"), tr("That file is open in another tab. Close that tab first."));
       return false;
     }
   if (!writeDoc(d, p)) return false;
-  refreshTree();
+  refreshTree(p.parent_path());
   return true;
 }
 
@@ -269,7 +291,7 @@ bool App::closeAll() {
 }
 
 void App::quit() {
-  if (Fl::modal() && Fl::modal() != win) return;
+  if (treeOperation || (Fl::modal() && Fl::modal() != win)) return;
   if (!closeAll()) return;
   Fl::remove_timeout(checkTimer, this);
   saveSettings();
@@ -279,3 +301,66 @@ void App::quit() {
   win->hide();
 }
 
+void App::moveOpenDocuments(const fs::path &from, const fs::path &to) {
+  const auto move = [&](fs::path &path) {
+    const auto suffix = workspace_files::relativeTo(path, from);
+    if (suffix.empty()) return false;
+    path = suffix == "." ? to : to / suffix;
+    return true;
+  };
+  bool changed = false;
+  for (auto &doc : docs) {
+    if (!move(doc->path)) continue;
+    analysis.close(doc->id);
+    ++doc->rev;
+    doc->diags.clear();
+    doc->baseStyles.clear();
+    doc->analysisStatus = AnalysisStatus::Pending;
+    // Keep the last known disk timestamp so saving still detects external edits.
+    highlight(*doc, true);
+    changed = true;
+  }
+  for (auto &path : settings.recentFiles) move(path);
+  auto &recent = settings.recentFiles;
+  std::set<fs::path> seen;
+  settings.recentFiles.erase(std::remove_if(recent.begin(), recent.end(), [&](const auto &path) {
+    return !seen.insert(path).second;
+  }), recent.end());
+  bool breakpointsMoved = false;
+  for (auto &point : breakpoints) breakpointsMoved = move(point.file) || breakpointsMoved;
+  if (breakpointsMoved && debugActive()) debugger.breakpoints(breakpoints);
+  if (changed) {
+    refreshAll();
+    scheduleCheck();
+  }
+}
+
+void App::reconcileDeletedDocuments(const fs::path &from) {
+  std::vector<int> removed;
+  for (auto &doc : docs) {
+    if (workspace_files::relativeTo(doc->path, from).empty()) continue;
+    std::error_code ec;
+    const auto status = fs::symlink_status(doc->path, ec);
+    if (ec != std::errc::no_such_file_or_directory && (ec || fs::exists(status))) continue;
+    if (!doc->modified) {
+      removed.push_back(doc->id);
+      continue;
+    }
+    doc->untitled = doc->name();
+    doc->untitledLanguage = doc->language();
+    doc->path.clear();
+    doc->mtime = {};
+    analysis.close(doc->id);
+    ++doc->rev;
+    doc->diags.clear();
+    doc->baseStyles.clear();
+    doc->analysisStatus = AnalysisStatus::Pending;
+    highlight(*doc, true);
+  }
+  const auto active = current() ? current()->id : 0;
+  for (int id : removed) removeDoc(*byId(id));
+  if (!removed.empty())
+    if (auto *doc = byId(active)) selectDoc(*doc);
+  refreshAll();
+  scheduleCheck();
+}

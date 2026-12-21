@@ -106,7 +106,9 @@ struct LanguageAnalysis::State {
         applied.erase(id);
         clangd->close(id);
       }
-      if (snapshot && (snapshot->language == SourceLanguage::None || closing.count(snapshot->id)))
+      // close() drops older pending snapshots. A snapshot queued after the
+      // close can reopen the same editor ID at a new path.
+      if (snapshot && snapshot->language == SourceLanguage::None)
         snapshot.reset();
       bool refreshed = false;
       if (snapshot) refreshed = database.refresh(snapshot->path);

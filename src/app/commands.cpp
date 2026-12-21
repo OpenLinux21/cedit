@@ -77,7 +77,22 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_LANGUAGE, "app.language", "&Tools/Interface &Language...", 0, 0, false, false},
     {CMD_REBIND, "app.rebind", "&Tools/Change &Shortcut...", 0, 0, false, false},
     {CMD_KEYS, "help.shortcuts", "&Help/&Keyboard Shortcuts", FL_F + 1},
-    {CMD_ABOUT, "help.about", "&Help/&About", 0}
+    {CMD_ABOUT, "help.about", "&Help/&About", 0},
+    {CMD_TREE_NEW_MENU, "tree.new", "File Tree/New", FL_ALT | FL_Insert, 0, false, false},
+    {CMD_TREE_NEW_FILE, "tree.newFile", "File Tree/New/File", 0, 0, false, false},
+    {CMD_TREE_NEW_DIRECTORY, "tree.newDirectory", "File Tree/New/Directory", 0, 0, false, false},
+    {CMD_TREE_NEW_C, "tree.newC", "File Tree/New/C Source (.c)", 0, 0, false, false},
+    {CMD_TREE_NEW_CPP, "tree.newCpp", "File Tree/New/C++ Source (.cpp)", 0, 0, false, false},
+    {CMD_TREE_NEW_H, "tree.newHeader", "File Tree/New/C Header (.h)", 0, 0, false, false},
+    {CMD_TREE_NEW_HPP, "tree.newCppHeader", "File Tree/New/C++ Header (.hpp)", 0, 0, false, false},
+    {CMD_TREE_RENAME, "tree.rename", "File Tree/Rename…", FL_F + 2, 0, false, false},
+    {CMD_TREE_DELETE, "tree.delete", "File Tree/Delete…", FL_Delete, 0, false, false},
+    {CMD_TREE_COPY, "tree.copy", "File Tree/Copy", 0, 0, false, false},
+    {CMD_TREE_CUT, "tree.cut", "File Tree/Cut", 0, 0, false, false},
+    {CMD_TREE_PASTE, "tree.paste", "File Tree/Paste", 0, 0, false, false},
+    {CMD_TREE_ABSOLUTE, "tree.copyAbsolutePath", "File Tree/Copy Absolute Path", 0, 0, false, false},
+    {CMD_TREE_RELATIVE, "tree.copyRelativePath", "File Tree/Copy Relative Path", 0, 0, false, false},
+    {CMD_TREE_REVEAL, "tree.reveal", "File Tree/Show in File Manager", 0, 0, false, false}
   };
   return specs;
 }
@@ -116,6 +131,8 @@ std::optional<Fl_Shortcut> parseShortcut(std::string text) {
     if (parsed.ec == std::errc{} && parsed.ptr == key.data() + key.size() && number >= 1 && number <= 35)
       return flags | (FL_F + number);
   }
+  if (key == "delete") return flags | FL_Delete;
+  if (key == "insert") return flags | FL_Insert;
   if (!(flags & (FL_CTRL | FL_ALT | FL_META))) return {}; // keep ordinary typing available
   if (key.size() == 1 && key.front() > ' ' && key.front() < '\x7f') return flags | key.front();
   if (key == "tab") return flags | FL_Tab;
