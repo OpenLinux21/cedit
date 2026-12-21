@@ -2,18 +2,22 @@
 
 void App::buildFindDialog() {
   Fl_Group::current(nullptr);
-  findWin = new Fl_Double_Window(460, 156, "Find");
-  findIn = new Fl_Input(110, 10, 340, 28, "Find:");
-  replIn = new Fl_Input(110, 44, 340, 28, "Replace with:");
-  findCase = new Fl_Check_Button(110, 78, 110, 24, "Match case");
+  findWin = new Fl_Double_Window(460, 156, tr("Find"));
+  findIn = new Fl_Input(110, 10, 340, 28, tr("Find:"));
+  replIn = new Fl_Input(110, 44, 340, 28, tr("Replace with:"));
+  findCase = new Fl_Check_Button(110, 78, 110, 24, tr("Match case"));
   findMsg = new Fl_Box(200, 78, 250, 24);
   findMsg->align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
-  auto *next = new Fl_Return_Button(10, 114, 100, 30, "Next");
-  auto *prev = new Fl_Button(120, 114, 100, 30, "Previous");
-  replOne = new Fl_Button(230, 114, 100, 30, "Replace");
-  replAll = new Fl_Button(340, 114, 110, 30, "Replace All");
+  auto *next = new Fl_Return_Button(10, 114, 100, 30, tr("Next"));
+  auto *prev = new Fl_Button(120, 114, 100, 30, tr("Previous"));
+  replOne = new Fl_Button(230, 114, 100, 30, tr("Replace"));
+  replAll = new Fl_Button(340, 114, 110, 30, tr("Replace All"));
   findWin->end();
   findWin->set_non_modal();
+  findWin->callback([](Fl_Widget *window, void *data) {
+    window->hide();
+    if (Doc *doc = static_cast<App *>(data)->current()) doc->editor->take_focus();
+  }, this);
   next->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->find(true); }, this);
   prev->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->find(false); }, this);
   replOne->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->replaceOne(); }, this);
@@ -32,7 +36,7 @@ void App::showFind(bool replace) {
     if (replace) w->show();
     else w->hide();
   }
-  findWin->label(replace ? "Replace" : "Find");
+  findWin->label(replace ? tr("Replace") : tr("Find"));
   findMsg->label("");
   if (!findWin->shown()) findWin->position(win->x() + win->w() - 490, win->y() + 70);
   findWin->show();
@@ -45,18 +49,11 @@ std::string App::searchable(const char *s) {
   return findCase->value() ? std::string(s) : lowerAscii(s);
 }
 
-std::string App::docText(Doc &d) {
-  char *t = d.text->text();
-  std::string s = t;
-  free(t);
-  return s;
-}
-
 bool App::find(bool forward) {
   Doc *d = current();
   std::string needle = searchable(findIn->value());
   if (!d || needle.empty()) return false;
-  std::string hay = searchable(docText(*d).c_str());
+  std::string hay = searchable(d->content().c_str());
   int a = 0, b = 0;
   bool sel = d->text->selection_position(&a, &b) != 0;
   size_t cur = static_cast<size_t>(d->editor->insert_position());
@@ -71,7 +68,7 @@ bool App::find(bool forward) {
     if (at == std::string::npos) { at = hay.rfind(needle); wrapped = true; }
   }
   if (at == std::string::npos) {
-    findMsg->label("Not found");
+    findMsg->label(tr("Not found"));
     findWin->redraw();
     return false;
   }
@@ -79,7 +76,7 @@ bool App::find(bool forward) {
   d->text->select(s, e);
   d->editor->insert_position(e);
   d->editor->show_insert_position();
-  findMsg->label(wrapped ? "Search wrapped around" : "");
+  findMsg->label(wrapped ? tr("Search wrapped around") : "");
   findWin->redraw();
   updateStatus();
   return true;
@@ -109,7 +106,7 @@ void App::replaceAll() {
   Doc *d = current();
   std::string needle = searchable(findIn->value());
   if (!d || needle.empty()) return;
-  std::string text = docText(*d), hay = searchable(text.c_str()), repl = replIn->value();
+  std::string text = d->content(), hay = searchable(text.c_str()), repl = replIn->value();
   size_t first = hay.find(needle);
   int count = 0;
   if (first != std::string::npos) {
@@ -127,9 +124,7 @@ void App::replaceAll() {
     d->editor->insert_position(static_cast<int>(first + out.size()));
     d->editor->show_insert_position();
   }
-  static char msg[64];
-  std::snprintf(msg, sizeof msg, "Replaced: %d", count);
-  findMsg->label(msg);
+  findMsg->copy_label(message("Replaced: {0}", {std::to_string(count)}).c_str());
   findWin->redraw();
   updateStatus();
 }
@@ -137,14 +132,14 @@ void App::replaceAll() {
 void App::gotoLine() {
   Doc *d = current();
   if (!d) return;
-  int max = d->text->count_lines(0, d->text->length()) + 1;
-  fl_message_title("Go to Line");
-  const char *s = fl_input("Line number (1 - %d):", "", max);
+  int max = d->lineCount;
+  fl_message_title(tr("Go to Line"));
+  const char *s = fl_input("%s", "", message("Line number (1 - {0}):", {std::to_string(max)}).c_str());
   if (!s) return;
   char *end = nullptr;
   long n = std::strtol(s, &end, 10);
   if (end == s || *end || n < 1) {
-    error("Go to Line", "Please enter a valid line number.");
+    error(tr("Go to Line"), tr("Please enter a valid line number."));
     return;
   }
   jumpTo(*d, static_cast<int>(std::min<long>(n, max)), 1);

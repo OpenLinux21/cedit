@@ -1,13 +1,17 @@
 #include "file_io.hpp"
+#include "i18n.hpp"
 #include <FL/fl_utf8.h>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
 #include <process.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #else
 #include <unistd.h>
 #endif
@@ -60,17 +64,11 @@ bool samePath(const fs::path &a, const fs::path &b) {
   return fs::absolute(a, ec).lexically_normal() == fs::absolute(b, ec).lexically_normal();
 }
 
-bool isCFile(const fs::path &p) {
-  if (p.empty()) return true; // untitled files count as C
-  std::string e = lowerAscii(u8(p.extension()));
-  return e == ".c" || e == ".h";
-}
-
 static const size_t MAX_FILE_SIZE = 16u * 1024 * 1024;
 
 bool readFile(const fs::path &path, FileData &out, std::string &err) {
   std::error_code ec;
-  if (!fs::is_regular_file(path, ec)) { err = "Not a readable regular file"; return false; }
+  if (!fs::is_regular_file(path, ec)) { err = tr("Not a readable regular file"); return false; }
   FILE *f = fl_fopen(u8(path).c_str(), "rb");
   if (!f) { err = std::strerror(errno); return false; }
   std::string data;
@@ -78,14 +76,14 @@ bool readFile(const fs::path &path, FileData &out, std::string &err) {
   size_t n;
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
     data.append(buf, n);
-    if (data.size() > MAX_FILE_SIZE) { std::fclose(f); err = "File exceeds the 16 MB limit"; return false; }
+    if (data.size() > MAX_FILE_SIZE) { std::fclose(f); err = tr("File exceeds the 16 MB limit"); return false; }
   }
   bool bad = std::ferror(f) != 0;
   std::fclose(f);
-  if (bad) { err = "Error while reading"; return false; }
+  if (bad) { err = tr("Error while reading"); return false; }
   if (data.compare(0, 3, "\xEF\xBB\xBF") == 0) { out.bom = true; data.erase(0, 3); }
-  if (data.find('\0') != std::string::npos) { err = "File contains NUL bytes (binary or UTF-16); not opened"; return false; }
-  if (!validUtf8(data)) { err = "File is not valid UTF-8; not opened to avoid corrupting it"; return false; }
+  if (data.find('\0') != std::string::npos) { err = tr("File contains NUL bytes (binary or UTF-16); not opened"); return false; }
+  if (!validUtf8(data)) { err = tr("File is not valid UTF-8; not opened to avoid corrupting it"); return false; }
 
   size_t lf = 0, crlf = 0;
   for (size_t i = 0; i < data.size(); ++i)
@@ -117,17 +115,28 @@ bool writeFile(const fs::path &path, const std::string &data, std::string &err) 
   if (exists) {
     fs::path real = fs::canonical(path, ec); // save through symlinks to the real file
     if (!ec) target = real;
-    if (fs::is_directory(target, ec)) { err = "Target is a directory"; return false; }
-    if (fl_access(u8(target).c_str(), 2) != 0) { err = "File is read-only or not writable"; return false; }
+    if (fs::is_directory(target, ec)) { err = tr("Target is a directory"); return false; }
+    if (fl_access(u8(target).c_str(), 2) != 0) { err = tr("File is read-only or not writable"); return false; }
   }
   fs::path tmp = target;
 #ifdef _WIN32
-  tmp += ".tmp-" + std::to_string(_getpid());
+  tmp += ".tmp-" + std::to_string(_getpid()) + "-" + std::to_string(GetTickCount64());
+  const int fd = _wopen(tmp.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
+                        _S_IREAD | _S_IWRITE);
+  FILE *f = fd < 0 ? nullptr : _fdopen(fd, "wb");
+  if (!f && fd >= 0) _close(fd);
 #else
-  tmp += ".tmp-" + std::to_string(getpid());
+  auto name = u8(target) + ".tmp-XXXXXX";
+  const int fd = mkstemp(name.data());
+  tmp = fromU8(name);
+  FILE *f = fd < 0 ? nullptr : fdopen(fd, "wb");
+  if (!f && fd >= 0) close(fd);
 #endif
-  FILE *f = fl_fopen(u8(tmp).c_str(), "wb");
-  if (!f) { err = std::string("Cannot create temporary file: ") + std::strerror(errno); return false; }
+  if (!f) {
+    err = message("Cannot create temporary file: {0}", {std::strerror(errno)});
+    if (fd >= 0) fs::remove(tmp, ec);
+    return false;
+  }
   bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
   ok = std::fflush(f) == 0 && ok;
 #ifdef _WIN32
@@ -138,7 +147,7 @@ bool writeFile(const fs::path &path, const std::string &data, std::string &err) 
   int saved = errno;
   ok = std::fclose(f) == 0 && ok;
   if (!ok) {
-    err = std::string("Write failed: ") + std::strerror(saved ? saved : errno);
+    err = message("Write failed: {0}", {std::strerror(saved ? saved : errno)});
     fs::remove(tmp, ec);
     return false;
   }
@@ -149,13 +158,13 @@ bool writeFile(const fs::path &path, const std::string &data, std::string &err) 
 #ifdef _WIN32
   if (!MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(),
                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-    err = "Cannot replace target file (Windows error " + std::to_string(GetLastError()) + ")";
+    err = message("Cannot replace target file (Windows error {0})", {std::to_string(GetLastError())});
     fs::remove(tmp, ec);
     return false;
   }
 #else
   if (std::rename(tmp.c_str(), target.c_str()) != 0) {
-    err = std::string("Cannot replace target file: ") + std::strerror(errno);
+    err = message("Cannot replace target file: {0}", {std::strerror(errno)});
     fs::remove(tmp, ec);
     return false;
   }

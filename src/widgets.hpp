@@ -1,5 +1,5 @@
 #pragma once
-#include "legacy_check.hpp"
+#include "document.hpp"
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
@@ -37,26 +37,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-// ============================================================ Documents and widgets
-class Editor;
-
-struct Doc {
-  int id = 0;
-  fs::path path;      // empty until first saved
-  std::string untitled;
-  Fl_Text_Buffer *text = nullptr, *style = nullptr;
-  Fl_Group *page = nullptr;
-  Editor *editor = nullptr;
-  std::string saved;  // content on disk, used to detect modification
-  bool bom = false, crlf = false, mixed = false, modified = false;
-  unsigned long rev = 1, checkedRev = 0;
-  std::vector<Diag> diags;
-  std::string checkNote;
-  fs::file_time_type mtime{};
-
-  std::string name() const { return path.empty() ? untitled : u8(path.filename()); }
-};
 
 // Ctrl/Alt/function keys go to the application first so the editor does not swallow them
 bool appKey();
@@ -143,6 +123,19 @@ public:
   }
 };
 
+class Problems : public Fl_Hold_Browser {
+public:
+  using Fl_Hold_Browser::Fl_Hold_Browser;
+  int handle(int event) override {
+    if (event == FL_KEYBOARD && appKey()) return 1;
+    if (event == FL_KEYBOARD && (Fl::event_key() == FL_Enter || Fl::event_key() == FL_KP_Enter)) {
+      do_callback();
+      return 1;
+    }
+    return Fl_Hold_Browser::handle(event);
+  }
+};
+
 static const int PAD = 6, MENU_H = 28, STATUS_H = 26, TAB_H = 28, HEADER_H = 26;
 
 // Middle area: tree | tabbed editors / problem panel; only the editors stretch on resize
@@ -188,6 +181,7 @@ public:
   std::function<void(Fl_Tree_Item *)> onEnter;
   using Fl_Tree::Fl_Tree;
   int handle(int e) override {
+    if (e == FL_KEYBOARD && appKey()) return 1;
     if (e == FL_KEYBOARD && (Fl::event_key() == FL_Enter || Fl::event_key() == FL_KP_Enter)) {
       if (Fl_Tree_Item *it = get_item_focus()) {
         if (onEnter) onEnter(it);

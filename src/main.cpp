@@ -1,4 +1,10 @@
 #include "app.hpp"
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <csignal>
+#endif
 
 int main(int argc, char **argv) {
   std::string arg;
@@ -7,11 +13,9 @@ int main(int argc, char **argv) {
   (void)argv;
   int wargc = 0;
   if (LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
-    if (wargc > 1) arg = narrow(wargv[1]);
+    if (wargc > 1) arg = u8(fs::path(wargv[1]));
     LocalFree(wargv);
   }
-  _wputenv(L"LC_MESSAGES=C"); // inherited by child processes: fixed diagnostic language
-  _wputenv(L"LANGUAGE=en");
 #else
   if (argc > 1) arg = argv[1];
   signal(SIGPIPE, SIG_IGN);
@@ -30,12 +34,23 @@ int main(int argc, char **argv) {
   app.build();
 
   std::error_code ec;
-  fs::path start = arg.empty() ? fs::current_path(ec) : fromU8(arg);
+  const auto cwd = fs::current_path(ec);
+  fs::path start = cwd, file;
+  if (!arg.empty()) {
+    start = fs::absolute(fromU8(arg), ec);
+    if (fs::is_regular_file(start, ec)) {
+      file = start;
+      start = file.parent_path();
+    }
+  } else if (app.settings.workspace.is_absolute() && fs::is_directory(app.settings.workspace, ec)) {
+    start = app.settings.workspace;
+  }
   app.win->show();
-  if (!app.setWorkspace(start)) app.setWorkspace(fs::current_path(ec));
-  app.checker.start(App::resultsReady);
+  if (!app.setWorkspace(start) && !app.setWorkspace(cwd)) return 1;
+  if (!file.empty()) app.openFile(file);
+  if (!app.bindings.issues().empty()) App::error(tr("Shortcut settings"), app.bindings.issues());
 
   int rc = Fl::run();
-  app.checker.stop();
+  app.analysis.stop();
   return rc;
 }

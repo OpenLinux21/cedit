@@ -22,7 +22,7 @@ void App::populate(Fl_Tree_Item *item) {
     std::string name = u8(it->path().filename());
     entries.push_back({name, lowerAscii(name), it->path(), it->is_directory(e2)});
   }
-  if (ec) tree->add(item, ("(unreadable: " + ec.message() + ")").c_str());
+  if (ec) tree->add(item, message("(unreadable: {0})", {ec.message()}).c_str());
   std::sort(entries.begin(), entries.end(), [](const E &a, const E &b) {
     if (a.dir != b.dir) return a.dir;
     if (a.key != b.key) return a.key < b.key;
@@ -115,26 +115,75 @@ bool App::setWorkspace(const fs::path &p) {
   std::error_code ec;
   fs::path abs = fs::canonical(p, ec);
   if (ec || !fs::is_directory(abs, ec)) {
-    error("Cannot open workspace", u8(p) + "\nNot an accessible directory");
+    error(tr("Cannot open workspace"), message("{0}\nNot an accessible directory", {u8(p)}));
     return false;
   }
   workspace = abs;
+  configureAnalysis(workspace == settings.workspace ? settings.compilationDirectory : fs::path{});
   loadTree({});
   updateStatus();
   return true;
 }
 
+void App::configureAnalysis(fs::path directory) {
+  std::error_code ec;
+  customCompilationDirectory = directory.is_absolute() &&
+                              fs::is_regular_file(directory / "compile_commands.json", ec);
+  if (customCompilationDirectory)
+    compilationDirectory = std::move(directory);
+  else if (fs::is_regular_file(workspace / "compile_commands.json", ec))
+    compilationDirectory.clear(); // keep clangd's normal per-file discovery
+  else if (fs::is_regular_file(workspace / "build" / "compile_commands.json", ec))
+    compilationDirectory = workspace / "build";
+  else
+    compilationDirectory.clear();
+  analysis.workspace(workspace, compilationDirectory);
+  for (auto &doc : docs) {
+    ++doc->rev;
+    doc->diags.clear();
+    doc->analysisStatus = AnalysisStatus::Pending;
+    highlight(*doc, true);
+  }
+  if (current()) {
+    scheduleCheck();
+    refreshProblems();
+  }
+}
+
+void App::chooseDatabase() {
+  fl_message_title(tr("Compilation Database"));
+  const int choice = fl_choice("%s", tr("Cancel"), tr("Choose Directory"), tr("Automatic"),
+      tr("Select the directory containing compile_commands.json, or use automatic discovery."));
+  if (choice == 2) {
+    configureAnalysis();
+  } else if (choice == 1) {
+    Fl_Native_File_Chooser dialog(Fl_Native_File_Chooser::BROWSE_DIRECTORY);
+    dialog.title(tr("Select Compilation Database Directory"));
+    const auto start = u8(compilationDirectory.empty() ? workspace : compilationDirectory);
+    dialog.directory(start.c_str());
+    const int selected = dialog.show();
+    if (selected < 0) error(tr("Open failed"), dialog.errmsg());
+    if (selected != 0) return;
+    auto directory = fromU8(dialog.filename());
+    std::error_code ec;
+    if (!fs::is_regular_file(directory / "compile_commands.json", ec))
+      error(tr("Compilation Database"), tr("The directory does not contain compile_commands.json."));
+    else
+      configureAnalysis(std::move(directory));
+  }
+}
+
 void App::chooseWorkspace() {
   Fl_Native_File_Chooser fc(Fl_Native_File_Chooser::BROWSE_DIRECTORY);
-  fc.title("Open Workspace");
+  fc.title(tr("Open Workspace"));
   std::string dir = u8(workspace);
   fc.directory(dir.c_str());
   int r = fc.show();
-  if (r < 0) error("Open failed", fc.errmsg());
+  if (r < 0) error(tr("Open failed"), fc.errmsg());
   if (r != 0) return;
   fs::path p = fromU8(fc.filename());
   std::error_code ec;
-  if (!fs::is_directory(p, ec)) { error("Cannot open workspace", u8(p)); return; }
+  if (!fs::is_directory(p, ec)) { error(tr("Cannot open workspace"), u8(p)); return; }
   if (closeAll()) setWorkspace(p);
 }
 

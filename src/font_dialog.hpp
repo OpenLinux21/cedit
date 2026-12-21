@@ -1,5 +1,6 @@
 #pragma once
 #include "widgets.hpp"
+#include "i18n.hpp"
 
 // ============================================================ Font dialog
 class Preview : public Fl_Widget {
@@ -51,14 +52,14 @@ struct FontDialog {
     return e.mono == 1;
   }
 
-  Fl_Double_Window win{560, 460, "Select Code Font"};
-  Fl_Input search{70, 10, 310, 28, "Search:"};
-  Fl_Check_Button mono{392, 10, 158, 28, "Monospace only"};
+  Fl_Double_Window win{560, 460, tr("Select Code Font")};
+  Fl_Input search{70, 10, 310, 28, tr("Search:")};
+  Fl_Check_Button mono{392, 10, 158, 28, tr("Monospace only")};
   Fl_Hold_Browser list{10, 46, 540, 220};
-  Fl_Spinner size{60, 274, 80, 28, "Size:"};
+  Fl_Spinner size{60, 274, 80, 28, tr("Size:")};
   Preview preview{10, 310, 540, 104};
-  Fl_Return_Button ok{360, 424, 90, 28, "OK"};
-  Fl_Button cancel{460, 424, 90, 28, "Cancel"};
+  Fl_Return_Button ok{360, 424, 90, 28, tr("OK")};
+  Fl_Button cancel{460, 424, 90, 28, tr("Cancel")};
   Fl_Font chosen;
   bool accepted = false;
 

@@ -1,0 +1,144 @@
+#include "app.hpp"
+
+#include "picker.hpp"
+
+#include <atomic>
+#include <future>
+
+bool App::commandAvailable(Cmd command) {
+  if (command == CMD_NEXT_PROBLEM || command == CMD_PREV_PROBLEM) return !shown.empty();
+  for (const auto &spec : commandSpecs())
+    if (spec.command == command) return !spec.needsDocument || current();
+  return false;
+}
+
+void App::commandPalette(bool rebind, bool shortcutsOnly) {
+  std::vector<PickerRow> rows;
+  for (const auto &spec : commandSpecs()) {
+    if ((!rebind && spec.command == CMD_PALETTE) ||
+        (shortcutsOnly && (!bindings.shortcut(spec.command) || spec.command == CMD_KEYS))) continue;
+    const bool enabled = rebind || commandAvailable(spec.command);
+    auto key = bindings.shortcut(spec.command);
+    std::string detail = key ? fl_shortcut_label(key) : "";
+    if (!enabled) detail += detail.empty() ? tr("Unavailable") : message(" · {0}", {tr("Unavailable")});
+    rows.push_back({spec.command, commandLabel(spec), std::move(detail), enabled});
+  }
+  const auto picked = pick(rebind ? tr("Change Shortcut") :
+                           shortcutsOnly ? tr("Keyboard Shortcuts") : tr("Command Palette"), std::move(rows));
+  if (!picked) return;
+  const auto selected = static_cast<Cmd>(*picked);
+  if (!rebind) {
+    command(selected);
+    return;
+  }
+  for (const auto &spec : commandSpecs()) {
+    if (spec.command != selected) continue;
+    const auto saved = settings.shortcuts.find(spec.id);
+    fl_message_title(tr("Change Shortcut"));
+    const char *entry = fl_input(tr("Shortcut for %s (e.g. Ctrl+K or F9).\nEmpty restores the default; None removes it."),
+                                saved == settings.shortcuts.end() ? "" : saved->second.c_str(),
+                                commandLabel(spec).c_str());
+    if (!entry) return;
+    std::string value(entry), issue;
+    if (!bindings.rebind(selected, value, issue)) {
+      error(tr("Invalid Shortcut"), issue);
+      return;
+    }
+    if (value.empty()) settings.shortcuts.erase(spec.id);
+    else settings.shortcuts[spec.id] = value;
+    buildMenu();
+    return;
+  }
+}
+
+void App::chooseLocale() {
+  std::vector<PickerRow> rows;
+  for (const auto &locale : uiLocales())
+    rows.push_back({static_cast<int>(rows.size()), locale.label,
+                    settings.locale == locale.id ? tr("Current language") : ""});
+  if (const auto selection = pick(tr("Interface Language"), std::move(rows))) {
+    const auto &locale = uiLocales()[*selection];
+    if (settings.locale == locale.id) return;
+    settings.locale = locale.id;
+    fl_message("%s", tr("Restart cedit to apply the selected language."));
+  }
+}
+
+void App::focusPane(int direction) {
+  std::vector<Fl_Widget *> panes{body->tree};
+  if (Doc *d = current()) panes.push_back(d->editor);
+  if (!body->collapsed) panes.push_back(body->problems);
+  auto it = std::find(panes.begin(), panes.end(), Fl::focus());
+  if (it == panes.end()) {
+    (direction > 0 ? panes.front() : panes.back())->take_focus();
+  } else {
+    const auto size = static_cast<int>(panes.size());
+    const auto index = static_cast<int>(it - panes.begin());
+    panes[(index + direction + size) % size]->take_focus();
+  }
+}
+
+void App::cycleProblem(int direction) {
+  if (shown.empty()) return;
+  if (body->collapsed) togglePanel();
+  const int count = static_cast<int>(shown.size());
+  const int before = body->problems->value() - 2;
+  const int index = before < 0 ? (direction > 0 ? 0 : count - 1) : (before + direction + count) % count;
+  body->problems->value(index + 2);
+  body->problems->display(index + 2);
+  problemClicked();
+}
+
+void App::rememberFile(const fs::path &path) {
+  if (path.empty()) return;
+  auto &recent = settings.recentFiles;
+  recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
+  recent.insert(recent.begin(), path);
+  if (recent.size() > 32) recent.resize(32);
+}
+
+void App::quickOpen() {
+  auto rowsFor = [root = workspace](const std::vector<fs::path> &files) {
+    std::vector<PickerRow> rows;
+    for (size_t i = 0; i < files.size(); ++i)
+      rows.push_back({static_cast<int>(i), u8(files[i].lexically_relative(root)), {}});
+    return rows;
+  };
+  std::vector<fs::path> files;
+  for (const auto &recent : settings.recentFiles) {
+    const auto relative = recent.lexically_relative(workspace);
+    std::error_code ec;
+    if (!relative.empty() && *relative.begin() != ".." && fs::is_regular_file(recent, ec))
+      files.push_back(recent);
+  }
+  std::atomic<bool> cancel{false};
+  auto indexed = std::async(std::launch::async, [root = workspace, &cancel, recent = files] {
+    std::vector<fs::path> all;
+    const std::set<fs::path> existing(recent.begin(), recent.end());
+    std::error_code ec;
+    fs::recursive_directory_iterator item(root, fs::directory_options::skip_permission_denied, ec), end;
+    for (size_t visited = 0; !cancel && !ec && item != end && visited < 50000;
+         item.increment(ec), ++visited) {
+      std::error_code status;
+      const auto &path = item->path();
+      if (item->is_directory(status)) {
+        const auto name = u8(path.filename());
+        if (name == ".git" || name == ".cache" || name == "build" || name.rfind("build-", 0) == 0 ||
+            name.rfind("cmake-build-", 0) == 0 || fs::exists(path / "CMakeCache.txt", status))
+          item.disable_recursion_pending();
+      } else if (item->is_regular_file(status) && !existing.count(path)) {
+        all.push_back(path);
+      }
+    }
+    std::sort(all.begin(), all.end());
+    return all;
+  });
+  const auto selected = pick(tr("Quick Open"), rowsFor(files), [&]() -> std::optional<std::vector<PickerRow>> {
+    if (indexed.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+    auto all = indexed.get();
+    files.insert(files.end(), std::make_move_iterator(all.begin()), std::make_move_iterator(all.end()));
+    return rowsFor(files);
+  });
+  cancel = true;
+  if (selected) openFile(files[*selected]);
+}

@@ -26,8 +26,7 @@ void App::applyView(Doc &d) {
 }
 
 void App::updateLineNumberWidth(Doc &d) {
-  int lines = d.text->count_lines(0, d.text->length()) + 1;
-  int digits = std::max(3, static_cast<int>(std::to_string(lines).size()));
+  int digits = std::max(3, static_cast<int>(std::to_string(d.lineCount).size()));
   fl_font(font, fontSize);
   int width = static_cast<int>(fl_width("9") * digits) + 18;
   if (d.editor->linenumber_width() != width) d.editor->linenumber_width(width);
@@ -48,13 +47,33 @@ void App::chooseFont() {
   if (dlg.run()) setFont(dlg.chosen, static_cast<int>(dlg.size.value()));
 }
 
+void App::restoreFont() {
+  if (settings.font.empty()) return;
+  for (const auto &entry : FontDialog::fonts()) {
+    if (entry.name != settings.font) continue;
+    font = entry.id;
+    return;
+  }
+}
+
+void App::saveSettings() {
+  settings.font = font == FL_COURIER ? "" : Fl::get_font_name(font);
+  settings.fontSize = fontSize;
+  settings.wrap = wrap;
+  settings.width = win->w();
+  settings.height = win->h();
+  settings.treeWidth = body->treeW;
+  settings.panelHeight = body->panelH;
+  settings.panelCollapsed = body->collapsed;
+  settings.workspace = workspace;
+  settings.compilationDirectory = customCompilationDirectory ? compilationDirectory : fs::path{};
+  std::string issue;
+  if (!settings.save(issue)) error(tr("Cannot save preferences"), issue);
+}
+
 void App::highlight(Doc &d, bool redisplay) {
-  char *t = d.text->text();
-  std::string text = t;
-  free(t);
-  std::string st;
-  if (isCFile(d.path) && text.size() < 4u * 1024 * 1024) lexC(text, st);
-  else st.assign(text.size(), 'A');
+  std::string st = d.baseStyles;
+  st.resize(static_cast<size_t>(d.text->length()), 'A');
 
   for (const Diag &g : d.diags) {
     if (!g.file.empty() || g.line < 1 || g.level == Level::Note) continue;
@@ -87,22 +106,30 @@ void App::highlight(Doc &d, bool redisplay) {
   }
 }
 
-void App::modifiedCb(int pos, int inserted, int deleted, int, const char *, void *data) {
+void App::modifiedCb(int pos, int inserted, int deleted, int, const char *removed, void *data) {
   if (inserted == 0 && deleted == 0) return;
   Doc &d = *static_cast<Doc *>(data);
   App &app = *instance;
+  d.lineCount += d.text->count_lines(pos, pos + inserted);
+  if (removed) d.lineCount -= static_cast<int>(std::count(removed, removed + deleted, '\n'));
   d.style->unselect();
-  // keep the style buffer the same length, then lex everything again
+  // Keep old colors aligned until the background worker refreshes them.
   d.style->replace(pos, pos + deleted, std::string(static_cast<size_t>(inserted), 'A').c_str());
+  if (!d.baseStyles.empty())
+    d.baseStyles.replace(static_cast<size_t>(pos), static_cast<size_t>(deleted),
+                         static_cast<size_t>(inserted), 'A');
   bool was = d.modified;
   d.modified = true;
   if (d.text->length() == static_cast<int>(d.saved.size())) {
-    char *t = d.text->text();
-    d.modified = d.saved != t;
-    free(t);
+    d.modified = d.saved != d.content();
   }
   ++d.rev;
-  app.highlight(d, false);
+  if (!d.diags.empty()) {
+    d.diags.clear();
+    app.highlight(d, false);
+    app.refreshProblems();
+  }
+  d.analysisStatus = AnalysisStatus::Pending;
   app.updateLineNumberWidth(d);
   if (was != d.modified) app.updateLabels();
   app.scheduleCheck();

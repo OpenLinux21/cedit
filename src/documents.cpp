@@ -1,5 +1,12 @@
 #include "app.hpp"
 
+std::string Doc::content() const {
+  std::unique_ptr<char, decltype(&std::free)> bytes(text->text(), std::free);
+  return std::string(bytes.get(), static_cast<size_t>(text->length()));
+}
+
+SourceSnapshot Doc::snapshot() const { return {id, rev, path, language(), content()}; }
+
 Doc * App::current() {
   Fl_Widget *v = body->tabs->children() ? body->tabs->value() : nullptr;
   for (auto &d : docs)
@@ -13,16 +20,20 @@ Doc * App::byId(int id) {
   return nullptr;
 }
 
-Doc & App::addDoc(const fs::path &path, const FileData &data) {
+Doc & App::addDoc(const fs::path &path, const FileData &data, SourceLanguage untitled) {
   auto owned = std::make_unique<Doc>();
   Doc &d = *owned;
   d.id = nextId++;
   d.path = path;
-  if (path.empty()) d.untitled = "untitled-" + std::to_string(untitledNo++);
+  if (path.empty()) {
+    d.untitled = message("untitled-{0}", {std::to_string(untitledNo++)});
+    d.untitledLanguage = untitled;
+  }
   d.bom = data.bom;
   d.crlf = data.crlf;
   d.mixed = data.mixed;
   d.saved = data.text;
+  d.lineCount = 1 + static_cast<int>(std::count(data.text.begin(), data.text.end(), '\n'));
   d.text = new Fl_Text_Buffer;
   d.style = new Fl_Text_Buffer;
   d.style->canUndo(0);
@@ -72,6 +83,7 @@ void App::tabChanged() {
   if (d) {
     d->editor->take_focus();
     if (d->checkedRev != d->rev) scheduleCheck();
+    else Fl::remove_timeout(checkTimer, this);
   }
   refreshAll();
 }
@@ -87,7 +99,7 @@ void App::cycleTab(int dir) {
     }
 }
 
-void App::newDoc() { addDoc(fs::path(), FileData()); }
+void App::newDoc(SourceLanguage language) { addDoc(fs::path(), FileData(), language); }
 
 bool App::openFile(const fs::path &p) {
   std::error_code ec;
@@ -95,34 +107,36 @@ bool App::openFile(const fs::path &p) {
   for (auto &d : docs)
     if (!d->path.empty() && samePath(d->path, abs)) {
       selectDoc(*d);
+      rememberFile(d->path);
       return true;
     }
   FileData data;
   std::string err;
   if (!readFile(abs, data, err)) {
-    error("Cannot open file", u8(abs) + "\n" + err);
+    error(tr("Cannot open file"), u8(abs) + "\n" + err);
     return false;
   }
   Doc &d = addDoc(abs, data);
   d.mtime = fs::last_write_time(abs, ec);
+  rememberFile(abs);
   return true;
 }
 
 void App::chooseOpen() {
   Fl_Native_File_Chooser fc(Fl_Native_File_Chooser::BROWSE_FILE);
-  fc.title("Open File");
-  fc.filter("C sources\t*.{c,h}\nAll files\t*");
+  fc.title(tr("Open File"));
+  const auto filter = message("{0}\t*.{c,h,cc,cpp,cxx,hpp,hh,hxx,ixx,cppm}\n{1}\t*",
+                              {tr("C/C++ sources"), tr("All files")});
+  fc.filter(filter.c_str());
   std::string dir = u8(workspace);
   fc.directory(dir.c_str());
   int r = fc.show();
   if (r == 0) openFile(fromU8(fc.filename()));
-  else if (r < 0) error("Open failed", fc.errmsg());
+  else if (r < 0) error(tr("Open failed"), fc.errmsg());
 }
 
 bool App::writeDoc(Doc &d, const fs::path &path) {
-  char *t = d.text->text();
-  std::string text = t;
-  free(t);
+  std::string text = d.content();
   std::string out = d.bom ? "\xEF\xBB\xBF" : "";
   if (d.crlf) {
     for (char c : text) {
@@ -134,15 +148,30 @@ bool App::writeDoc(Doc &d, const fs::path &path) {
   }
   std::string err;
   if (!writeFile(path, out, err)) {
-    error("Save failed", u8(path) + "\n" + err + "\n\nYour changes are still in the editor.");
+    error(tr("Save failed"), message("{0}\n{1}\n\nYour changes are still in the editor.", {u8(path), err}));
     return false;
   }
   std::error_code ec;
+  if (d.path != path) {
+    d.diags.clear();
+    d.baseStyles.clear();
+    d.analysisStatus = AnalysisStatus::Pending;
+    if (sourceLanguage(path) == SourceLanguage::None) analysis.close(d.id);
+  }
   d.path = path;
+  rememberFile(path);
   d.saved = text;
   d.modified = false;
   d.mtime = fs::last_write_time(path, ec);
-  for (auto &other : docs) other->checkedRev = 0; // headers may have changed
+  for (auto &other : docs) {
+    // Saving a header can change diagnostics for other open files.
+    ++other->rev;
+    other->analysisStatus = AnalysisStatus::Pending;
+    if (!other->diags.empty()) {
+      other->diags.clear();
+      highlight(*other, true);
+    }
+  }
   highlight(d, true);
   scheduleCheck();
   refreshAll();
@@ -154,9 +183,9 @@ bool App::save(Doc &d) {
   std::error_code ec;
   auto now = fs::last_write_time(d.path, ec);
   if (!ec && now != d.mtime) {
-    fl_message_title("File changed on disk");
-    if (fl_choice("'%s' was modified by another program. Overwrite it?", "Cancel", "Overwrite", nullptr,
-                  escLabel(d.name()).c_str()) != 1)
+    fl_message_title(tr("File changed on disk"));
+    if (fl_choice("%s", tr("Cancel"), tr("Overwrite"), nullptr,
+                  escLabel(message("'{0}' was modified by another program. Overwrite it?", {d.name()})).c_str()) != 1)
       return false;
   }
   return writeDoc(d, d.path);
@@ -164,23 +193,25 @@ bool App::save(Doc &d) {
 
 bool App::saveAs(Doc &d) {
   Fl_Native_File_Chooser fc(Fl_Native_File_Chooser::BROWSE_SAVE_FILE);
-  fc.title("Save As");
+  fc.title(tr("Save As"));
   fc.options(Fl_Native_File_Chooser::SAVEAS_CONFIRM | Fl_Native_File_Chooser::NEW_FOLDER);
-  fc.filter("C sources\t*.{c,h}\nAll files\t*");
+  const auto filter = message("{0}\t*.{c,h,cc,cpp,cxx,hpp,hh,hxx,ixx,cppm}\n{1}\t*",
+                              {tr("C/C++ sources"), tr("All files")});
+  fc.filter(filter.c_str());
   std::string dir = u8(d.path.empty() ? workspace : d.path.parent_path());
-  std::string name = d.path.empty() ? d.untitled + ".c" : d.name();
+  std::string name = d.path.empty() ? d.untitled + (d.language() == SourceLanguage::Cpp ? ".cpp" : ".c") : d.name();
   fc.directory(dir.c_str());
   fc.preset_file(name.c_str());
   int r = fc.show();
   if (r != 0) {
-    if (r < 0) error("Save As failed", fc.errmsg());
+    if (r < 0) error(tr("Save As failed"), fc.errmsg());
     return false;
   }
   std::error_code ec;
   fs::path p = fs::absolute(fromU8(fc.filename()), ec).lexically_normal();
   for (auto &other : docs)
     if (other.get() != &d && !other->path.empty() && samePath(other->path, p)) {
-      error("Save As failed", "That file is open in another tab. Close that tab first.");
+      error(tr("Save As failed"), tr("That file is open in another tab. Close that tab first."));
       return false;
     }
   if (!writeDoc(d, p)) return false;
@@ -201,8 +232,9 @@ void App::saveAll() {
 bool App::confirmDiscard(Doc &d) {
   if (!d.modified) return true;
   selectDoc(d);
-  fl_message_title("Unsaved changes");
-  int c = fl_choice("'%s' has unsaved changes.", "Cancel", "Save", "Discard", escLabel(d.name()).c_str());
+  fl_message_title(tr("Unsaved changes"));
+  int c = fl_choice("%s", tr("Cancel"), tr("Save"), tr("Discard"),
+                    escLabel(message("'{0}' has unsaved changes.", {d.name()})).c_str());
   if (c == 1) return save(d);
   return c == 2;
 }
@@ -210,7 +242,7 @@ bool App::confirmDiscard(Doc &d) {
 void App::removeDoc(Doc &d) {
   size_t i = 0;
   while (i < docs.size() && docs[i].get() != &d) ++i;
-  checker.cancel();
+  analysis.close(d.id);
   d.text->remove_modify_callback(modifiedCb, &d);
   Fl::focus(nullptr);
   body->tabs->remove(d.page);
@@ -241,7 +273,8 @@ void App::quit() {
   if (Fl::modal() && Fl::modal() != win) return;
   if (!closeAll()) return;
   Fl::remove_timeout(checkTimer, this);
-  checker.stop();
+  saveSettings();
+  analysis.stop();
   findWin->hide();
   win->hide();
 }

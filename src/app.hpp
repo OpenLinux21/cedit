@@ -1,13 +1,9 @@
 #pragma once
 #include "widgets.hpp"
 #include "highlight.hpp"
-
-enum Cmd {
-  CMD_WORKSPACE, CMD_REFRESH, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVE_AS, CMD_SAVE_ALL, CMD_CLOSE,
-  CMD_QUIT, CMD_UNDO, CMD_REDO, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_FIND,
-  CMD_REPLACE, CMD_GOTO, CMD_WRAP, CMD_PANEL, CMD_NEXT_TAB, CMD_PREV_TAB, CMD_ZOOM_IN,
-  CMD_ZOOM_OUT, CMD_ZOOM_RESET, CMD_CHECK, CMD_FONT, CMD_KEYS, CMD_ABOUT
-};
+#include "commands.hpp"
+#include "i18n.hpp"
+#include "settings.hpp"
 
 static const int DEFAULT_FONT_SIZE = 14;
 
@@ -20,13 +16,17 @@ public:
   Fl_Group *status = nullptr;
 
   fs::path workspace;
+  fs::path compilationDirectory;
+  bool customCompilationDirectory = false;
   std::vector<std::unique_ptr<Doc>> docs;
   int nextId = 1, untitledNo = 1;
   Fl_Font font = FL_COURIER;
   int fontSize = DEFAULT_FONT_SIZE;
   bool wrap = true;
+  Settings settings = Settings::load();
+  CommandBindings bindings;
   Fl_Text_Display::Style_Table_Entry styles[STYLE_COUNT];
-  Checker checker;
+  LanguageAnalysis analysis{[this] { Fl::awake(resultsReady, this); }};
 
   struct Node { fs::path path; bool dir; bool loaded; };
   std::map<const Fl_Tree_Item *, Node> nodes;
@@ -50,12 +50,23 @@ public:
   void setToggle(Cmd c, bool on);
 
   void command(Cmd c);
+  bool commandAvailable(Cmd c);
+  void commandPalette(bool rebind = false, bool shortcutsOnly = false);
+  void quickOpen();
+  void focusPane(int direction);
+  void cycleProblem(int direction);
+  void chooseDatabase();
+  void configureAnalysis(fs::path directory = {});
+  void chooseLocale();
+  void rememberFile(const fs::path &path);
+  void saveSettings();
+  void restoreFont();
 
   // ---------------------------------------------------------- Documents
   Doc * current();
   Doc * byId(int id);
 
-  Doc & addDoc(const fs::path &path, const FileData &data);
+  Doc & addDoc(const fs::path &path, const FileData &data, SourceLanguage untitled = SourceLanguage::C);
 
   void selectDoc(Doc &d);
 
@@ -63,7 +74,7 @@ public:
 
   void cycleTab(int dir);
 
-  void newDoc();
+  void newDoc(SourceLanguage language = SourceLanguage::C);
 
   bool openFile(const fs::path &p);
 
@@ -159,8 +170,6 @@ public:
 
   // Text copy used for matching (case-insensitive folds ASCII only, byte length unchanged)
   std::string searchable(const char *s);
-  std::string docText(Doc &d);
-
   bool find(bool forward);
 
   void replaceOne();

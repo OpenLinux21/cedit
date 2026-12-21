@@ -8,7 +8,6 @@ fs::path fromU8(const std::string &text);
 std::string lowerAscii(std::string text);
 std::string escLabel(const std::string &text);
 bool samePath(const fs::path &a, const fs::path &b);
-bool isCFile(const fs::path &path);
 struct FileData {
   std::string text;  // in-memory content (pure CRLF files are converted to LF)
   bool bom = false;

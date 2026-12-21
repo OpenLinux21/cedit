@@ -1,0 +1,162 @@
+#include "commands.hpp"
+
+#include "file_io.hpp"
+#include "i18n.hpp"
+
+#include <FL/Fl_Menu_Item.H>
+
+#include <algorithm>
+#include <charconv>
+#include <optional>
+#include <set>
+#include <string_view>
+
+const std::vector<CommandSpec> &commandSpecs() {
+  static const std::vector<CommandSpec> specs{
+    {CMD_WORKSPACE, "workspace.open", "&File/Open &Workspace...", FL_CTRL | FL_SHIFT | 'o'},
+    {CMD_REFRESH, "workspace.refresh", "&File/&Refresh Tree", FL_F + 5, FL_MENU_DIVIDER},
+    {CMD_NEW, "file.new", "&File/&New C File", FL_CTRL | 'n'},
+    {CMD_NEW_CPP, "file.newCpp", "&File/New C&++ File", FL_CTRL | FL_SHIFT | 'n'},
+    {CMD_OPEN, "file.open", "&File/&Open...", FL_CTRL | 'o'},
+    {CMD_QUICK_OPEN, "file.quickOpen", "&File/&Quick Open...", FL_CTRL | 'p', FL_MENU_DIVIDER},
+    {CMD_SAVE, "file.save", "&File/&Save", FL_CTRL | 's', 0, true},
+    {CMD_SAVE_AS, "file.saveAs", "&File/Save &As...", FL_CTRL | FL_SHIFT | 's', 0, true},
+    {CMD_SAVE_ALL, "file.saveAll", "&File/Save A&ll", FL_CTRL | FL_ALT | 's', FL_MENU_DIVIDER, true},
+    {CMD_CLOSE, "file.close", "&File/&Close Tab", FL_CTRL | 'w', 0, true},
+    {CMD_QUIT, "app.quit", "&File/E&xit", FL_CTRL | 'q'},
+    {CMD_UNDO, "edit.undo", "&Edit/&Undo", FL_CTRL | 'z', 0, true},
+    {CMD_REDO, "edit.redo", "&Edit/&Redo", FL_CTRL | 'y', FL_MENU_DIVIDER, true},
+    {CMD_CUT, "edit.cut", "&Edit/Cu&t", FL_CTRL | 'x', 0, true},
+    {CMD_COPY, "edit.copy", "&Edit/&Copy", FL_CTRL | 'c', 0, true},
+    {CMD_PASTE, "edit.paste", "&Edit/&Paste", FL_CTRL | 'v', 0, true},
+    {CMD_SELECT_ALL, "edit.selectAll", "&Edit/Select &All", FL_CTRL | 'a', FL_MENU_DIVIDER, true},
+    {CMD_FIND, "edit.find", "&Edit/&Find...", FL_CTRL | 'f', 0, true},
+    {CMD_REPLACE, "edit.replace", "&Edit/&Replace...", FL_CTRL | 'h', 0, true},
+    {CMD_GOTO, "edit.goto", "&Edit/&Go to Line...", FL_CTRL | 'g', 0, true},
+    {CMD_WRAP, "view.wrap", "&View/&Word Wrap", 0, FL_MENU_TOGGLE},
+    {CMD_PANEL, "view.problems", "&View/&Problems Panel", FL_CTRL | 'j', FL_MENU_TOGGLE},
+    {CMD_FOCUS, "view.nextPane", "&View/Focus &Next Pane", FL_F + 6},
+    {CMD_FOCUS_BACK, "view.previousPane", "&View/Focus P&revious Pane", FL_SHIFT | (FL_F + 6)},
+    {CMD_SMALLER_TREE, "view.narrowTree", "&View/Layout/Narrow File Tree", 0},
+    {CMD_LARGER_TREE, "view.widenTree", "&View/Layout/Widen File Tree", 0},
+    {CMD_SMALLER_PANEL, "view.shrinkProblems", "&View/Layout/Shrink Problems Panel", 0},
+    {CMD_LARGER_PANEL, "view.growProblems", "&View/Layout/Enlarge Problems Panel", 0},
+    {CMD_NEXT_TAB, "view.nextTab", "&View/Next &Tab", FL_CTRL | FL_Tab, 0, true},
+    {CMD_PREV_TAB, "view.previousTab", "&View/Previous Ta&b", FL_CTRL | FL_SHIFT | FL_Tab, FL_MENU_DIVIDER, true},
+    {CMD_ZOOM_IN, "view.zoomIn", "&View/Zoom &In", FL_CTRL | '+'},
+    {CMD_ZOOM_OUT, "view.zoomOut", "&View/Zoom &Out", FL_CTRL | '-'},
+    {CMD_ZOOM_RESET, "view.zoomReset", "&View/Reset &Zoom", FL_CTRL | '0'},
+    {CMD_PALETTE, "app.commandPalette", "&Tools/Command &Palette...", FL_CTRL | FL_SHIFT | 'p'},
+    {CMD_CHECK, "analysis.check", "&Tools/&Check Syntax", FL_F + 7, 0, true},
+    {CMD_NEXT_PROBLEM, "analysis.nextProblem", "&Tools/&Next Problem", FL_F + 8, 0, true},
+    {CMD_PREV_PROBLEM, "analysis.previousProblem", "&Tools/P&revious Problem", FL_SHIFT | (FL_F + 8), 0, true},
+    {CMD_DATABASE, "analysis.compilationDirectory", "&Tools/&Compilation Database...", 0, FL_MENU_DIVIDER},
+    {CMD_FONT, "view.font", "&Tools/Select &Font...", FL_CTRL | FL_SHIFT | 'f'},
+    {CMD_LANGUAGE, "app.language", "&Tools/Interface &Language...", 0},
+    {CMD_REBIND, "app.rebind", "&Tools/Change &Shortcut...", 0},
+    {CMD_KEYS, "help.shortcuts", "&Help/&Keyboard Shortcuts", FL_F + 1},
+    {CMD_ABOUT, "help.about", "&Help/&About", 0}
+  };
+  return specs;
+}
+
+std::string commandLabel(const CommandSpec &spec) {
+  std::string label = tr(spec.menuPath);
+  label.erase(0, label.find_last_of('/') + 1);
+  label.erase(std::remove(label.begin(), label.end(), '&'), label.end());
+  return label;
+}
+
+namespace {
+std::optional<Fl_Shortcut> parseShortcut(std::string text) {
+  text = lowerAscii(text);
+  if (text == "none") return 0;
+  Fl_Shortcut flags = 0;
+  size_t start = 0;
+  for (;;) {
+    const auto plus = text.find('+', start);
+    if (plus == std::string::npos) break;
+    const auto part = std::string_view(text).substr(start, plus - start);
+    if (part == "ctrl") flags |= FL_CTRL;
+    else if (part == "shift") flags |= FL_SHIFT;
+    else if (part == "alt") flags |= FL_ALT;
+    else if (part == "meta") flags |= FL_META;
+    else return {};
+    start = plus + 1;
+  }
+  const std::string_view key = std::string_view(text).substr(start);
+  if (key.size() >= 2 && key.front() == 'f') {
+    int number = 0;
+    const auto parsed = std::from_chars(key.data() + 1, key.data() + key.size(), number);
+    if (parsed.ec == std::errc{} && parsed.ptr == key.data() + key.size() && number >= 1 && number <= 35)
+      return flags | (FL_F + number);
+  }
+  if (!(flags & (FL_CTRL | FL_ALT | FL_META))) return {}; // keep ordinary typing available
+  if (key.size() == 1 && key.front() > ' ' && key.front() < '\x7f') return flags | key.front();
+  if (key == "tab") return flags | FL_Tab;
+  if (key == "space") return flags | ' ';
+  if (key == "plus") return flags | '+';
+  if (key == "minus") return flags | '-';
+  return {};
+}
+}
+
+Fl_Shortcut CommandBindings::shortcut(Cmd command) const { return keys.at(command); }
+
+bool CommandBindings::rebind(Cmd command, const std::string &text, std::string &error) {
+  const auto &specs = commandSpecs();
+  auto selected = std::find_if(specs.begin(), specs.end(), [command](const auto &spec) {
+    return spec.command == command;
+  });
+  if (selected == specs.end()) return false;
+  const auto desired = text.empty() ? std::optional<Fl_Shortcut>(selected->shortcut) : parseShortcut(text);
+  if (!desired) {
+    error = tr("Invalid shortcut. Use Ctrl+K, Alt+Shift+K, F9, or None.");
+    return false;
+  }
+  for (const auto &spec : specs) {
+    if (*desired && spec.command != command && shortcut(spec.command) == *desired) {
+      error = message("Shortcut already used by {0}.", {commandLabel(spec)});
+      return false;
+    }
+  }
+  keys[command] = *desired;
+  return true;
+}
+
+void CommandBindings::load(const std::map<std::string, std::string> &overrides) {
+  warnings.clear();
+  std::set<Cmd> customized;
+  for (const auto &spec : commandSpecs()) {
+    keys[spec.command] = spec.shortcut;
+    const auto it = overrides.find(spec.id);
+    if (it == overrides.end() || it->second.empty()) continue;
+    const auto key = parseShortcut(it->second);
+    if (!key) {
+      warnings += message("{0}: invalid shortcut.", {commandLabel(spec)}) + '\n';
+    } else if (*key != spec.shortcut) {
+      keys[spec.command] = *key;
+      customized.insert(spec.command);
+    }
+  }
+  // Resolve the complete set, so one command can reuse a key freed by a different override.
+  for (;;) {
+    std::map<Fl_Shortcut, const CommandSpec *> used;
+    bool restored = false;
+    for (const auto &spec : commandSpecs()) {
+      const auto key = shortcut(spec.command);
+      if (!key) continue;
+      const auto [it, inserted] = used.emplace(key, &spec);
+      if (inserted) continue;
+      const auto *loser = customized.count(spec.command) ? &spec : it->second;
+      const auto *owner = loser == &spec ? it->second : &spec;
+      warnings += message("{0}: shortcut already used by {1}.",
+                          {commandLabel(*loser), commandLabel(*owner)}) + '\n';
+      keys[loser->command] = loser->shortcut;
+      customized.erase(loser->command);
+      restored = true;
+      break;
+    }
+    if (!restored) break;
+  }
+}

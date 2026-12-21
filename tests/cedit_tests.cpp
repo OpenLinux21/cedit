@@ -1,0 +1,215 @@
+#include "commands.hpp"
+#include "i18n.hpp"
+#include "language.hpp"
+#include "settings.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <csignal>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <stdexcept>
+
+namespace {
+using namespace std::chrono_literals;
+
+void require(bool condition, const char *description) {
+  if (!condition) throw std::runtime_error(description);
+}
+
+void environment(const char *key, const fs::path &value) {
+#ifdef _WIN32
+  const auto name = fs::path(key).wstring();
+  _wputenv_s(name.c_str(), value.c_str());
+#else
+  setenv(key, value.c_str(), 1);
+#endif
+}
+
+struct TestDirectory {
+  fs::path root;
+  TestDirectory() {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    root = fs::temp_directory_path() / ("cedit-test-" + std::to_string(now));
+    require(fs::create_directory(root), "create isolated test directory");
+  }
+  ~TestDirectory() {
+    std::error_code ec;
+    fs::remove_all(root, ec);
+  }
+};
+
+void write(const fs::path &path, const std::string &text) {
+  fs::create_directories(path.parent_path());
+  std::ofstream file(path, std::ios::binary);
+  file << text;
+  file.close();
+  require(static_cast<bool>(file), "write fixture");
+}
+
+void settingsTest(const fs::path &root) {
+  const auto config = root / "config", state = root / "state";
+  environment("XDG_CONFIG_HOME", config);
+  environment("XDG_STATE_HOME", state);
+  auto settings = Settings::load();
+  require(settings.locale == "en_US" && settings.fontSize == 14, "configuration defaults");
+  settings.locale = "unavailable";
+  settings.fontSize = 21;
+  settings.wrap = false;
+  settings.panelCollapsed = true;
+  settings.workspace = root;
+  settings.recentFiles = {root / "file.cpp"};
+  settings.shortcuts = {{"file.quickOpen", "Ctrl+K"}, {"file.open", "Ctrl+S"}};
+  std::string error;
+  require(settings.save(error), "save configuration and state");
+  require(fs::exists(config / "cedit" / "settings.json"), "XDG config location");
+  require(fs::exists(state / "cedit" / "session.json"), "XDG state location");
+  settings = Settings::load();
+  require(settings.fontSize == 21 && !settings.wrap && settings.panelCollapsed &&
+          settings.workspace == root && settings.recentFiles.size() == 1, "configuration round trip");
+  require(std::string(setUiLocale(settings.locale)) == "en_US" && uiLocales().size() == 1, "locale fallback");
+  require(message("{1} {0}", {"first", "second"}) == "second first", "message arguments");
+  CommandBindings bindings;
+  bindings.load(settings.shortcuts);
+  require(bindings.shortcut(CMD_QUICK_OPEN) == (FL_CTRL | 'k'), "custom binding");
+  require(bindings.shortcut(CMD_OPEN) == (FL_CTRL | 'o') && !bindings.issues().empty(), "key conflict");
+  require(!bindings.rebind(CMD_OPEN, "c", error), "plain letters remain available for editing");
+  bindings.load({{"file.save", "Ctrl+K"}, {"file.open", "Ctrl+S"}});
+  require(bindings.shortcut(CMD_OPEN) == (FL_CTRL | 's') &&
+          bindings.shortcut(CMD_SAVE) == (FL_CTRL | 'k') && bindings.issues().empty(),
+          "reuse a key freed by an override regardless of command order");
+
+  write(config / "cedit" / "settings.json", "{bad");
+  require(Settings::load().fontSize == 14 && Settings::load().panelCollapsed, "corrupt configuration fallback");
+#ifndef _WIN32
+  environment("HOME", root);
+  environment("XDG_CONFIG_HOME", "relative");
+  environment("XDG_STATE_HOME", "");
+  require(settings.save(error), "fallback directories");
+  require(fs::exists(root / ".config/cedit/settings.json") &&
+          fs::exists(root / ".local/state/cedit/session.json"), "XDG empty/relative variables ignored");
+#endif
+
+  const auto source = root / "legacy.c";
+  write(source, "\xef\xbb\xbf" "int x;\r\n");
+  FileData data;
+  require(readFile(source, data, error) && data.bom && data.crlf && data.text == "int x;\n", "UTF-8 BOM and CRLF");
+}
+
+struct AnalysisFixture {
+  std::mutex mutex;
+  std::condition_variable signal;
+  unsigned signals = 0;
+  LanguageAnalysis analysis{[this] {
+    {
+      std::lock_guard lock(mutex);
+      ++signals;
+    }
+    signal.notify_one();
+  }};
+
+  std::vector<AnalysisResult> wait(int id, unsigned long revision) {
+    std::vector<AnalysisResult> collected;
+    bool styles = false, diagnostics = false;
+    auto deadline = std::chrono::steady_clock::now() + 8s;
+    while (!styles || !diagnostics) {
+      {
+        std::unique_lock lock(mutex);
+        require(signal.wait_until(lock, deadline, [this] { return signals > 0; }), "analysis timed out");
+        signals = 0;
+      }
+      for (auto &item : analysis.take()) {
+        if (item.id != id || item.revision != revision) continue;
+        styles |= item.hasStyles;
+        diagnostics |= item.status != AnalysisStatus::Pending;
+        collected.push_back(std::move(item));
+      }
+    }
+    return collected;
+  }
+};
+
+void languageTest(const fs::path &root, bool serverAvailable) {
+  require(sourceLanguage("code.C") == SourceLanguage::Cpp && sourceLanguage("code.hpp") == SourceLanguage::Cpp &&
+          sourceLanguage("code.c") == SourceLanguage::C && sourceLanguage("text.txt") == SourceLanguage::None,
+          "C and C++ source classification");
+  if (!serverAvailable) environment("PATH", root / "nonexistent");
+
+  const auto file = root / fromU8(u8"代码 test.cpp"), database = root / "build";
+  write(file, "int main() { return 0; }\n");
+  write(root / "include" / "project.hpp", "constexpr int answer = 42;\n");
+  const nlohmann::json command = {
+    {"directory", u8(root)}, {"file", u8(file)},
+    {"arguments", {"clang++", "-std=c++20", "-DCEDIT_TEST=1", "-I", u8(root / "include"), "-c", u8(file)}}
+  };
+  write(database / "compile_commands.json", nlohmann::json::array({command}).dump());
+
+  AnalysisFixture fixture;
+  fixture.analysis.workspace(root, database);
+  const std::string text = u8"#include \"project.hpp\"\n#ifndef CEDIT_TEST\n#error Wrong compilation database\n"
+                           "#endif\nnamespace demo { int f() { /* 😀 */ return missing + answer; } }\n";
+  fixture.analysis.analyze({1, 1, file, SourceLanguage::Cpp, text});
+  for (const auto &result : fixture.wait(1, 1)) {
+    if (result.hasStyles) {
+      require(result.styles.size() == text.size() && result.styles[text.find("namespace")] == 'B' &&
+              result.styles[text.find("/*")] == 'H', "libclang C++ keyword and UTF-8 comment styles");
+      continue;
+    }
+    if (!serverAvailable) {
+      require(result.status == AnalysisStatus::ServerUnavailable, "clangd absence reported");
+      continue;
+    }
+    require(result.status == AnalysisStatus::Ready, "real clangd produced versioned diagnostics");
+    const auto expected = text.find("missing") - text.find("namespace") + 1;
+    const auto errors = std::count_if(result.diagnostics.begin(), result.diagnostics.end(),
+                                     [](const auto &diag) { return diag.level == Level::Error; });
+    require(errors == 1, "clangd honored the compile database, macro and project include");
+    require(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const auto &diag) {
+      return diag.line == 5 && diag.col == static_cast<int>(expected) &&
+             diag.message.find("missing") != std::string::npos;
+    }), "unsaved diagnostic at the correct UTF-8 byte column");
+  }
+  if (!serverAvailable) return;
+  auto corrected = text;
+  corrected.replace(corrected.find("missing + "), 10, "");
+  fixture.analysis.analyze({1, 2, file, SourceLanguage::Cpp, std::move(corrected)});
+  for (const auto &result : fixture.wait(1, 2))
+    if (!result.hasStyles)
+      require(result.status == AnalysisStatus::Ready && result.diagnostics.empty(), "fixed revision clears diagnostics");
+  fixture.analysis.close(1);
+  const std::string cText = "int f(void) { return undeclared_c_name; }\n";
+  fixture.analysis.analyze({2, 1, {}, SourceLanguage::C, cText});
+  for (const auto &result : fixture.wait(2, 1)) {
+    if (result.hasStyles) {
+      require(!result.styles.empty() && result.styles.front() == 'C', "libclang highlights an untitled C file");
+    } else {
+      require(result.status == AnalysisStatus::Ready && !result.diagnostics.empty() &&
+              result.diagnostics.front().message.find("undeclared_c_name") != std::string::npos,
+              "clangd diagnoses an unsaved C file");
+    }
+  }
+}
+}
+
+int main(int argc, char **argv) {
+#ifndef _WIN32
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
+  try {
+    require(argc == 2, "expected test case name");
+    const std::string test = argv[1];
+    TestDirectory directory;
+    if (test == "settings") settingsTest(directory.root);
+    else if (test == "language" || test == "missing-clangd") languageTest(directory.root, test == "language");
+    else throw std::runtime_error("unknown test case");
+    return 0;
+  } catch (const std::exception &error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

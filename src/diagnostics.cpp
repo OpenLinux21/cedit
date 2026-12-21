@@ -3,55 +3,59 @@
 void App::checkTimer(void *p) { static_cast<App *>(p)->runCheck(); }
 
 void App::scheduleCheck() {
-  checker.cancel(); // results for old content are void immediately
   Fl::remove_timeout(checkTimer, this);
-  Fl::add_timeout(0.8, checkTimer, this);
+  Fl::add_timeout(0.22, checkTimer, this);
 }
 
 void App::runCheck() {
   Fl::remove_timeout(checkTimer, this);
   Doc *d = current();
   if (!d) return;
-  if (!isCFile(d->path)) {
+  const auto language = d->language();
+  if (language == SourceLanguage::None) {
     d->diags.clear();
-    d->checkNote = "Not a C file; syntax check skipped";
     d->checkedRev = d->rev;
     refreshProblems();
     return;
   }
-  fs::path compiler = findProgram("gcc");
-  if (compiler.empty()) compiler = findProgram("clang");
-  if (compiler.empty()) {
+  if (d->text->length() > 2 * 1024 * 1024) {
+    analysis.close(d->id);
     d->diags.clear();
-    d->checkNote = "gcc/clang not found; install one and add it to PATH (editing still works)";
+    d->baseStyles.clear();
     d->checkedRev = d->rev;
+    d->analysisStatus = AnalysisStatus::TooLarge;
     highlight(*d, true);
     refreshProblems();
     return;
   }
-  CheckJob job;
-  job.docId = d->id;
-  job.rev = d->rev;
-  job.compiler = compiler;
-  job.dir = d->path.empty() ? workspace : d->path.parent_path();
-  char *t = d->text->text();
-  job.source = t;
-  free(t);
-  d->checkNote = "Checking...";
-  checker.submit(std::move(job));
+  d->analysisStatus = AnalysisStatus::Pending;
+  analysis.analyze(d->snapshot());
   updateStatus();
 }
 
-void App::resultsReady(void *) {
-  App &app = *instance;
-  for (CheckResult &r : app.checker.take()) {
-    Doc *d = app.byId(r.docId);
-    if (!d || r.gen != app.checker.latest || r.rev != d->rev) continue;
-    d->diags = std::move(r.diags);
-    d->checkNote = r.failure;
-    d->checkedRev = d->rev;
+void App::resultsReady(void *data) {
+  auto &app = *static_cast<App *>(data);
+  for (AnalysisResult &r : app.analysis.take()) {
+    Doc *d = app.byId(r.id);
+    if (!d || r.revision != d->rev) continue;
+    if (r.hasStyles) {
+      d->baseStyles = std::move(r.styles);
+    } else {
+      d->diags = std::move(r.diagnostics);
+      d->analysisStatus = r.status;
+      d->checkedRev = d->rev;
+    }
     app.highlight(*d, true);
-    if (d == app.current()) app.refreshProblems();
+    if (!r.hasStyles && d == app.current()) app.refreshProblems();
+  }
+}
+
+static const char *analysisMessage(const Doc &doc) {
+  if (doc.language() == SourceLanguage::None) return tr("Not a C or C++ file");
+  switch (doc.analysisStatus) {
+    case AnalysisStatus::ServerUnavailable: return tr("clangd unavailable; check that it is installed and on PATH");
+    case AnalysisStatus::TooLarge: return tr("Diagnostics skipped for this large file");
+    default: return nullptr;
   }
 }
 
@@ -60,17 +64,19 @@ void App::refreshProblems() {
   b->clear();
   shown.clear();
   Doc *d = current();
-  b->add("@b@.Severity\t@b@.Line\t@b@.Col\t@b@.Message");
+  b->add(("@b@." + std::string(tr("Severity")) + "\t@b@." + tr("Line") +
+          "\t@b@." + tr("Col") + "\t@b@." + tr("Message")).c_str());
   int errors = 0, warnings = 0;
   if (d) {
-    if (!d->checkNote.empty() && d->checkNote != "Checking...")
-      b->add(("@.Info\t\t\t@." + d->checkNote).c_str());
+    if (const char *message = analysisMessage(*d))
+      b->add(("@." + std::string(tr("Info")) + "\t\t\t@." + message).c_str());
     else
       for (const Diag &g : d->diags) {
-        const char *level = g.level == Level::Error ? "Error" : g.level == Level::Warning ? "Warning" : "Note";
+        const char *level = g.level == Level::Error ? tr("Error") : g.level == Level::Warning ? tr("Warning") : tr("Note");
         int color = g.level == Level::Error ? FL_RED : g.level == Level::Warning ? fl_rgb_color(150, 90, 0) : FL_FOREGROUND_COLOR;
         std::string msg = g.message;
-        std::replace(msg.begin(), msg.end(), '\t', ' ');
+          std::replace(msg.begin(), msg.end(), '\t', ' ');
+          std::replace(msg.begin(), msg.end(), '\n', ' ');
         if (!g.file.empty()) msg = "[" + u8(g.file.filename()) + "] " + msg;
         std::string row = "@C" + std::to_string(color) + "@." + level + "\t@." +
                           (g.line ? std::to_string(g.line) : "") + "\t@." +
@@ -81,8 +87,8 @@ void App::refreshProblems() {
         if (g.level == Level::Warning) ++warnings;
       }
   }
-  std::string title = std::string(body->collapsed ? "[+]" : "[-]") + " Problems (errors: " +
-                      std::to_string(errors) + ", warnings: " + std::to_string(warnings) + ")";
+  std::string title = message("{0} Problems (errors: {1}, warnings: {2})",
+      {body->collapsed ? "[+]" : "[-]", std::to_string(errors), std::to_string(warnings)});
   body->header->copy_label(title.c_str());
   body->header->redraw();
   if (d) d->editor->redraw();
@@ -112,19 +118,24 @@ void App::jumpTo(Doc &d, int line, int col) {
 }
 
 void App::togglePanel() {
+  const bool hadFocus = Fl::focus() == body->problems;
   body->collapsed = !body->collapsed;
   setToggle(CMD_PANEL, !body->collapsed);
   body->layout();
+  if (hadFocus && body->collapsed) {
+    if (Doc *d = current()) d->editor->take_focus();
+    else body->tree->take_focus();
+  }
   refreshProblems();
 }
 
 void App::updateStatus() {
   Doc *d = current();
   if (!d) {
-    stPos->copy_label("Ln -, Col -");
+    stPos->copy_label(tr("Ln -, Col -"));
     stEnc->copy_label("UTF-8");
     stMod->copy_label("-");
-    stCheck->copy_label(escLabel("Workspace: " + u8(workspace)).c_str());
+    stCheck->copy_label(escLabel(message("Workspace: {0}", {u8(workspace)})).c_str());
   } else {
     // the cursor may be out of range during a modify callback, so clamp it
     int pos = std::max(0, std::min(d->editor->insert_position(), d->text->length()));
@@ -132,22 +143,21 @@ void App::updateStatus() {
     int start = d->text->line_start(pos);
     int line = d->text->count_lines(0, start) + 1, col = 1;
     for (int p = start; p < pos; p = d->text->next_char(p)) ++col;
-    stPos->copy_label(("Ln " + std::to_string(line) + ", Col " + std::to_string(col)).c_str());
+    stPos->copy_label(message("Ln {0}, Col {1}", {std::to_string(line), std::to_string(col)}).c_str());
     std::string enc = d->bom ? "UTF-8 BOM" : "UTF-8";
-    enc += d->mixed ? " | Mixed EOL" : d->crlf ? " | CRLF" : " | LF";
+    enc += d->mixed ? tr(" | Mixed EOL") : d->crlf ? " | CRLF" : " | LF";
     stEnc->copy_label(enc.c_str());
-    stMod->copy_label(d->modified ? "Modified" : "Unmodified");
+    stMod->copy_label(d->modified ? tr("Modified") : tr("Unmodified"));
     std::string check;
-    if (d->checkNote == "Checking...") check = d->checkNote;
-    else if (d->checkedRev != d->rev) check = "Check pending...";
-    else if (!d->checkNote.empty()) check = d->checkNote;
+    if (const char *note = analysisMessage(*d)) check = note;
+    else if (d->analysisStatus == AnalysisStatus::Pending || d->checkedRev != d->rev) check = tr("Checking...");
     else {
       int e = 0, w = 0;
       for (const Diag &g : d->diags) {
         e += g.level == Level::Error;
         w += g.level == Level::Warning;
       }
-      check = e || w ? "Errors: " + std::to_string(e) + ", warnings: " + std::to_string(w) : "No problems";
+      check = e || w ? message("Errors: {0}, warnings: {1}", {std::to_string(e), std::to_string(w)}) : tr("No problems");
     }
     stCheck->copy_label(escLabel(check).c_str());
   }
@@ -168,7 +178,7 @@ void App::updateLabels() {
   }
   body->tabs->redraw();
   Doc *c = current();
-  std::string title = c ? c->name() + (c->modified ? " *" : "") + " - C Editor" : "C Editor";
+  std::string title = c ? message("{0} - cedit", {c->name() + (c->modified ? " *" : "")}) : tr("cedit");
   win->copy_label(title.c_str());
 }
 

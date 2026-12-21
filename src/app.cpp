@@ -1,7 +1,17 @@
 #include "app.hpp"
 
 void App::build() {
-  win = new MainWindow(1200, 800, "C Editor");
+  settings.locale = setUiLocale(settings.locale);
+  fl_ok = tr("OK");
+  fl_cancel = tr("Cancel");
+  fl_close = tr("Close");
+  fl_yes = tr("Yes");
+  fl_no = tr("No");
+  wrap = settings.wrap;
+  fontSize = settings.fontSize;
+  restoreFont();
+  bindings.load(settings.shortcuts);
+  win = new MainWindow(1200, 800, tr("cedit"));
   menu = new Fl_Menu_Bar(0, 0, 1200, MENU_H);
   buildMenu();
 
@@ -11,10 +21,13 @@ void App::build() {
   body->tabs = new Fl_Tabs(0, 0, 100, 100);
   body->tabs->end();
   body->welcome = new Fl_Box(FL_DOWN_BOX, 0, 0, 10, 10,
-                             "Click a file in the tree to open it,\nor press Ctrl+N (new) / Ctrl+O (open)");
+                             tr("Open a file from the workspace tree or the File menu."));
   body->hsplit = new Splitter(false);
   body->header = new Fl_Button(0, 0, 10, 10);
-  body->problems = new Fl_Hold_Browser(0, 0, 10, 10);
+  body->problems = new Problems(0, 0, 10, 10);
+  body->treeW = settings.treeWidth;
+  body->panelH = settings.panelHeight;
+  body->collapsed = settings.panelCollapsed;
   body->end();
 
   status = new Fl_Group(0, 800 - STATUS_H, 1200, STATUS_H);
@@ -27,6 +40,8 @@ void App::build() {
   win->end();
   win->resizable(body);
   win->size_range(720, 460);
+  win->size(std::min(settings.width, std::max(720, Fl::w())),
+            std::min(settings.height, std::max(460, Fl::h())));
   win->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->quit(); }, this);
 
   Tree *tree = static_cast<Tree *>(body->tree);
@@ -75,38 +90,16 @@ Fl_Box * App::statusBox(int X, int W) {
 }
 
 void App::buildMenu() {
-  auto add = [this](const char *path, int key, Cmd c, int flags = 0) {
-    menu->add(path, key, menuCb, reinterpret_cast<void *>(static_cast<intptr_t>(c)), flags);
-  };
-  add("&File/Open &Workspace...", FL_CTRL + FL_SHIFT + 'o', CMD_WORKSPACE);
-  add("&File/&Refresh Tree", FL_F + 5, CMD_REFRESH, FL_MENU_DIVIDER);
-  add("&File/&New", FL_CTRL + 'n', CMD_NEW);
-  add("&File/&Open...", FL_CTRL + 'o', CMD_OPEN, FL_MENU_DIVIDER);
-  add("&File/&Save", FL_CTRL + 's', CMD_SAVE);
-  add("&File/Save &As...", FL_CTRL + FL_SHIFT + 's', CMD_SAVE_AS);
-  add("&File/Save A&ll", FL_CTRL + FL_ALT + 's', CMD_SAVE_ALL, FL_MENU_DIVIDER);
-  add("&File/&Close Tab", FL_CTRL + 'w', CMD_CLOSE);
-  add("&File/E&xit", FL_CTRL + 'q', CMD_QUIT);
-  add("&Edit/&Undo", FL_CTRL + 'z', CMD_UNDO);
-  add("&Edit/&Redo", FL_CTRL + 'y', CMD_REDO, FL_MENU_DIVIDER);
-  add("&Edit/Cu&t", FL_CTRL + 'x', CMD_CUT);
-  add("&Edit/&Copy", FL_CTRL + 'c', CMD_COPY);
-  add("&Edit/&Paste", FL_CTRL + 'v', CMD_PASTE);
-  add("&Edit/Select &All", FL_CTRL + 'a', CMD_SELECT_ALL, FL_MENU_DIVIDER);
-  add("&Edit/&Find...", FL_CTRL + 'f', CMD_FIND);
-  add("&Edit/&Replace...", FL_CTRL + 'h', CMD_REPLACE);
-  add("&Edit/&Go to Line...", FL_CTRL + 'g', CMD_GOTO);
-  add("&View/&Word Wrap", 0, CMD_WRAP, FL_MENU_TOGGLE | FL_MENU_VALUE);
-  add("&View/&Problems Panel", FL_CTRL + 'j', CMD_PANEL, FL_MENU_TOGGLE | FL_MENU_VALUE | FL_MENU_DIVIDER);
-  add("&View/&Next Tab", FL_CTRL + FL_Tab, CMD_NEXT_TAB);
-  add("&View/Previous Ta&b", FL_CTRL + FL_SHIFT + FL_Tab, CMD_PREV_TAB, FL_MENU_DIVIDER);
-  add("&View/Zoom &In", FL_CTRL + '+', CMD_ZOOM_IN);
-  add("&View/Zoom &Out", FL_CTRL + '-', CMD_ZOOM_OUT);
-  add("&View/Reset &Zoom", FL_CTRL + '0', CMD_ZOOM_RESET);
-  add("&Tools/&Check Syntax", FL_F + 7, CMD_CHECK);
-  add("&Tools/Select &Font...", FL_CTRL + FL_SHIFT + 'f', CMD_FONT);
-  add("&Help/&Keyboard Shortcuts", FL_F + 1, CMD_KEYS);
-  add("&Help/&About", 0, CMD_ABOUT);
+  menu->clear();
+  for (const auto &spec : commandSpecs()) {
+    int flags = spec.flags;
+    if ((spec.command == CMD_WRAP && wrap) ||
+        (spec.command == CMD_PANEL && !(body ? body->collapsed : settings.panelCollapsed)))
+      flags |= FL_MENU_VALUE;
+    menu->add(tr(spec.menuPath), bindings.shortcut(spec.command), menuCb,
+              reinterpret_cast<void *>(static_cast<intptr_t>(spec.command)), flags);
+  }
+  menu->redraw();
 }
 
 void App::setToggle(Cmd c, bool on) {
@@ -121,11 +114,13 @@ void App::setToggle(Cmd c, bool on) {
 }
 
 void App::command(Cmd c) {
+  if (!commandAvailable(c)) return;
   Doc *d = current();
   switch (c) {
     case CMD_WORKSPACE: chooseWorkspace(); break;
     case CMD_REFRESH: refreshTree(); break;
     case CMD_NEW: newDoc(); break;
+    case CMD_NEW_CPP: newDoc(SourceLanguage::Cpp); break;
     case CMD_OPEN: chooseOpen(); break;
     case CMD_SAVE: if (d) save(*d); break;
     case CMD_SAVE_AS: if (d) saveAs(*d); break;
@@ -157,21 +152,31 @@ void App::command(Cmd c) {
       runCheck();
       break;
     case CMD_FONT: chooseFont(); break;
-    case CMD_KEYS:
-      fl_message_title("Keyboard Shortcuts");
-      fl_message("%s",
-                 "Ctrl+N New    Ctrl+O Open    Ctrl+Shift+O Open workspace\n"
-                 "Ctrl+S Save    Ctrl+Shift+S Save as    Ctrl+Alt+S Save all\n"
-                 "Ctrl+W Close tab    Ctrl+Tab / Ctrl+Shift+Tab Switch tabs\n"
-                 "Ctrl+Z Undo    Ctrl+Y Redo    Ctrl+X/C/V/A Cut/Copy/Paste/All\n"
-                 "Ctrl+F Find    Ctrl+H Replace    Ctrl+G Go to line\n"
-                 "Ctrl+Plus/Minus/0 Font size    Ctrl+J Problems panel\n"
-                 "F5 Refresh tree    F7 Check syntax    Ctrl+Q Exit");
-      break;
+    case CMD_KEYS: commandPalette(false, true); break;
     case CMD_ABOUT:
-      fl_message_title("About");
-      fl_message("%s", "cedit: a lightweight C editor\nC++17 + FLTK 1.4\nSettings last only for this session.");
+      fl_message_title(tr("About"));
+      fl_message("%s", tr("cedit: a lightweight C/C++ IDE\nFLTK, libclang and clangd"));
       break;
+    case CMD_PALETTE: commandPalette(); break;
+    case CMD_QUICK_OPEN: quickOpen(); break;
+    case CMD_NEXT_PROBLEM: cycleProblem(1); break;
+    case CMD_PREV_PROBLEM: cycleProblem(-1); break;
+    case CMD_FOCUS: focusPane(1); break;
+    case CMD_FOCUS_BACK: focusPane(-1); break;
+    case CMD_SMALLER_TREE: case CMD_LARGER_TREE:
+      body->treeW = std::clamp(body->tree->w() + (c == CMD_LARGER_TREE ? 24 : -24),
+                               120, body->w() - 320 - 2 * PAD);
+      body->layout();
+      break;
+    case CMD_SMALLER_PANEL: case CMD_LARGER_PANEL:
+      if (body->collapsed) togglePanel();
+      body->panelH = std::clamp(body->problems->h() + HEADER_H +
+                               (c == CMD_LARGER_PANEL ? 20 : -20), 90, body->h() - 180);
+      body->layout();
+      break;
+    case CMD_DATABASE: chooseDatabase(); break;
+    case CMD_LANGUAGE: chooseLocale(); break;
+    case CMD_REBIND: commandPalette(true); break;
   }
   updateStatus();
 }
@@ -198,20 +203,21 @@ bool currentDocDiags(const Editor *ed, const std::vector<Diag> *&out) {
 
 bool appKey() {
   App *app = App::instance;
-  if (!app) return false;
-  int key = Fl::event_key();
-  bool ctrl = Fl::event_ctrl() != 0, alt = Fl::event_alt() != 0, shift = Fl::event_shift() != 0;
-  if (ctrl && !alt) {
-    if (key == FL_Tab || key == 0xfe20 /* ISO_Left_Tab */) {
-      app->command(shift ? CMD_PREV_TAB : CMD_NEXT_TAB);
-      return true;
-    }
-    if (key == '=' || key == '+' || key == FL_KP + '+') { app->command(CMD_ZOOM_IN); return true; }
-    if (key == '-' || key == FL_KP + '-') { app->command(CMD_ZOOM_OUT); return true; }
-    if (key == '0' || key == FL_KP + '0') { app->command(CMD_ZOOM_RESET); return true; }
+  if (!app || (Fl::modal() && Fl::modal() != app->win)) return false;
+  if (Fl::event_key() == FL_Escape && Fl::focus() == app->body->problems) {
+    app->togglePanel();
+    return true;
   }
-  if (ctrl || alt || (key > FL_F && key <= FL_F_Last))
-    return app->menu->handle(FL_SHORTCUT) != 0;
+  for (const auto &spec : commandSpecs()) {
+    const auto key = app->bindings.shortcut(spec.command);
+    if (!key || !Fl::test_shortcut(key)) continue;
+    if (app->commandAvailable(spec.command)) app->command(spec.command);
+    return true;
+  }
+  if (app->bindings.shortcut(CMD_ZOOM_IN) == (FL_CTRL | '+') && Fl::test_shortcut(FL_CTRL | '=')) {
+    app->command(CMD_ZOOM_IN);
+    return true;
+  }
   return false;
 }
 
