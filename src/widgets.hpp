@@ -1,0 +1,211 @@
+#pragma once
+#include "legacy_check.hpp"
+#include <FL/Fl.H>
+#include <FL/Fl_Box.H>
+#include <FL/Fl_Button.H>
+#include <FL/Fl_Check_Button.H>
+#include <FL/Fl_Double_Window.H>
+#include <FL/Fl_Hold_Browser.H>
+#include <FL/Fl_Input.H>
+#include <FL/Fl_Menu_Bar.H>
+#include <FL/Fl_Native_File_Chooser.H>
+#include <FL/Fl_Return_Button.H>
+#include <FL/Fl_Spinner.H>
+#include <FL/Fl_Tabs.H>
+#include <FL/Fl_Text_Buffer.H>
+#include <FL/Fl_Text_Editor.H>
+#include <FL/Fl_Tree.H>
+#include <FL/fl_ask.H>
+#include <FL/fl_draw.H>
+#include <FL/fl_utf8.h>
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+// ============================================================ Documents and widgets
+class Editor;
+
+struct Doc {
+  int id = 0;
+  fs::path path;      // empty until first saved
+  std::string untitled;
+  Fl_Text_Buffer *text = nullptr, *style = nullptr;
+  Fl_Group *page = nullptr;
+  Editor *editor = nullptr;
+  std::string saved;  // content on disk, used to detect modification
+  bool bom = false, crlf = false, mixed = false, modified = false;
+  unsigned long rev = 1, checkedRev = 0;
+  std::vector<Diag> diags;
+  std::string checkNote;
+  fs::file_time_type mtime{};
+
+  std::string name() const { return path.empty() ? untitled : u8(path.filename()); }
+};
+
+// Ctrl/Alt/function keys go to the application first so the editor does not swallow them
+bool appKey();
+void statusChanged();
+bool currentDocDiags(const Editor *ed, const std::vector<Diag> *&out);
+
+class Editor : public Fl_Text_Editor {
+public:
+  Editor(int X, int Y, int W, int H) : Fl_Text_Editor(X, Y, W, H) {
+    add_key_binding(FL_Enter, FL_TEXT_EDITOR_ANY_STATE, newline);
+    add_key_binding(FL_KP_Enter, FL_TEXT_EDITOR_ANY_STATE, newline);
+  }
+  int handle(int e) override {
+    if (e == FL_KEYBOARD && appKey()) return 1;
+    int r = Fl_Text_Editor::handle(e);
+    if (e == FL_KEYBOARD || e == FL_PUSH || e == FL_DRAG || e == FL_RELEASE || e == FL_PASTE)
+      statusChanged();
+    return r;
+  }
+  void draw() override {
+    Fl_Text_Editor::draw();
+    const std::vector<Diag> *diags = nullptr;
+    if (!buffer() || !currentDocDiags(this, diags)) return;
+    fl_push_clip(x(), y(), w(), h());
+    for (Level pass : {Level::Warning, Level::Error}) // errors are drawn last so they win
+    for (const Diag &d : *diags) {
+      if (!d.file.empty() || d.line < 1 || d.level != pass) continue;
+      int pos = buffer()->skip_lines(0, d.line - 1), X = 0, Y = 0;
+      if (position_to_xy(pos, &X, &Y))
+        fl_rectf(x() + 2, Y, 4, mMaxsize > 0 ? mMaxsize : textsize(),
+                 d.level == Level::Error ? fl_rgb_color(200, 0, 0) : fl_rgb_color(190, 120, 0));
+    }
+    fl_pop_clip();
+  }
+  void recalc() {
+    display_needs_recalc();
+    redraw();
+  }
+  // Enter: keep the current indentation, indent one more level after '{'
+  static int newline(int, Fl_Text_Editor *ed) {
+    Fl_Text_Buffer *b = ed->buffer();
+    int a = 0, z = 0;
+    if (b->selection_position(&a, &z)) {
+      b->remove_selection();
+      ed->insert_position(a);
+    }
+    int pos = ed->insert_position();
+    int start = b->line_start(pos);
+    char *before = b->text_range(start, pos);
+    std::string line = before;
+    free(before);
+    size_t n = 0;
+    while (n < line.size() && (line[n] == ' ' || line[n] == '\t')) ++n;
+    std::string indent = line.substr(0, n);
+    size_t last = line.find_last_not_of(" \t");
+    if (last != std::string::npos && line[last] == '{')
+      indent += (!indent.empty() && indent[0] == ' ') ? "    " : "\t";
+    ed->insert(("\n" + indent).c_str());
+    ed->show_insert_position();
+    ed->set_changed();
+    return 1;
+  }
+};
+
+// Draggable splitter
+class Splitter : public Fl_Box {
+public:
+  bool vertical; // true: vertical bar, dragged left/right
+  std::function<void(int)> onDrag;
+  Splitter(bool v) : Fl_Box(0, 0, 1, 1), vertical(v) { box(FL_FLAT_BOX); }
+  int handle(int e) override {
+    switch (e) {
+      case FL_ENTER:
+        if (active()) window()->cursor(vertical ? FL_CURSOR_WE : FL_CURSOR_NS);
+        return 1;
+      case FL_LEAVE: window()->cursor(FL_CURSOR_DEFAULT); return 1;
+      case FL_PUSH: return 1;
+      case FL_DRAG:
+        if (onDrag) onDrag(vertical ? Fl::event_x() : Fl::event_y());
+        return 1;
+      case FL_RELEASE: return 1;
+    }
+    return Fl_Box::handle(e);
+  }
+};
+
+static const int PAD = 6, MENU_H = 28, STATUS_H = 26, TAB_H = 28, HEADER_H = 26;
+
+// Middle area: tree | tabbed editors / problem panel; only the editors stretch on resize
+class Body : public Fl_Group {
+public:
+  Fl_Tree *tree = nullptr;
+  Splitter *vsplit = nullptr, *hsplit = nullptr;
+  Fl_Tabs *tabs = nullptr;
+  Fl_Box *welcome = nullptr;
+  Fl_Button *header = nullptr;
+  Fl_Hold_Browser *problems = nullptr;
+  int treeW = 240, panelH = 160;
+  bool collapsed = false;
+
+  Body(int X, int Y, int W, int H) : Fl_Group(X, Y, W, H) {}
+  void resize(int X, int Y, int W, int H) override {
+    Fl_Widget::resize(X, Y, W, H);
+    layout();
+  }
+  void layout() {
+    int inner = w() - 2 * PAD;
+    int tw = std::max(120, std::min(treeW, inner - 320));
+    int ph = collapsed ? HEADER_H : std::max(90, std::min(panelH, h() - 180));
+    int top = h() - ph - PAD;
+    int X = x() + PAD, ex = X + tw + PAD, ew = inner - tw - PAD;
+    tree->resize(X, y(), tw, top);
+    vsplit->resize(X + tw, y(), PAD, top);
+    tabs->resize(ex, y(), ew, top);
+    welcome->resize(ex, y(), ew, top);
+    for (int i = 0; i < tabs->children(); ++i) tabs->child(i)->resize(ex, y() + TAB_H, ew, top - TAB_H);
+    hsplit->resize(X, y() + top, inner, PAD);
+    header->resize(X, y() + top + PAD, inner, HEADER_H);
+    problems->resize(X, y() + top + PAD + HEADER_H, inner, std::max(1, ph - HEADER_H));
+    if (collapsed) { problems->hide(); hsplit->deactivate(); }
+    else { problems->show(); hsplit->activate(); }
+    redraw();
+  }
+};
+
+// Directory tree that opens files with Enter
+class Tree : public Fl_Tree {
+public:
+  std::function<void(Fl_Tree_Item *)> onEnter;
+  using Fl_Tree::Fl_Tree;
+  int handle(int e) override {
+    if (e == FL_KEYBOARD && (Fl::event_key() == FL_Enter || Fl::event_key() == FL_KP_Enter)) {
+      if (Fl_Tree_Item *it = get_item_focus()) {
+        if (onEnter) onEnter(it);
+        return 1;
+      }
+    }
+    return Fl_Tree::handle(e);
+  }
+};
+
+class MainWindow : public Fl_Double_Window {
+public:
+  using Fl_Double_Window::Fl_Double_Window;
+  int handle(int e) override {
+    if (e == FL_SHORTCUT) {
+      if (appKey()) return 1;
+      if (Fl::event_key() == FL_Escape) return 1; // Esc must not close the main window
+    }
+    return Fl_Double_Window::handle(e);
+  }
+};

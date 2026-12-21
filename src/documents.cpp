@@ -1,0 +1,248 @@
+#include "app.hpp"
+
+Doc * App::current() {
+  Fl_Widget *v = body->tabs->children() ? body->tabs->value() : nullptr;
+  for (auto &d : docs)
+    if (d->page == v) return d.get();
+  return nullptr;
+}
+
+Doc * App::byId(int id) {
+  for (auto &d : docs)
+    if (d->id == id) return d.get();
+  return nullptr;
+}
+
+Doc & App::addDoc(const fs::path &path, const FileData &data) {
+  auto owned = std::make_unique<Doc>();
+  Doc &d = *owned;
+  d.id = nextId++;
+  d.path = path;
+  if (path.empty()) d.untitled = "untitled-" + std::to_string(untitledNo++);
+  d.bom = data.bom;
+  d.crlf = data.crlf;
+  d.mixed = data.mixed;
+  d.saved = data.text;
+  d.text = new Fl_Text_Buffer;
+  d.style = new Fl_Text_Buffer;
+  d.style->canUndo(0);
+  d.text->canUndo(0); // loading must not enter the undo history
+  d.text->text(data.text.c_str());
+  d.text->canUndo(1);
+  d.text->tab_distance(4);
+
+  Fl_Group *tabs = body->tabs;
+  int X = tabs->x(), Y = tabs->y() + TAB_H, W = tabs->w(), H = tabs->h() - TAB_H;
+  Fl_Group::current(nullptr);
+  d.page = new Fl_Group(X, Y, W, H);
+  d.editor = new Editor(X, Y, W, H);
+  d.page->end();
+  d.page->resizable(d.editor);
+  d.page->when(FL_WHEN_CLOSED);
+  d.page->user_data(reinterpret_cast<void *>(static_cast<intptr_t>(d.id)));
+  d.page->callback([](Fl_Widget *, void *p) {
+    if (Fl::callback_reason() != FL_REASON_CLOSED) return;
+    // deferred: we are still inside the tab widget event handler
+    Fl::add_timeout(0.0, [](void *q) { instance->closeDoc(static_cast<int>(reinterpret_cast<intptr_t>(q))); }, p);
+  });
+  d.editor->buffer(d.text);
+  d.editor->cursor_style(Fl_Text_Display::SIMPLE_CURSOR);
+  d.editor->linenumber_align(FL_ALIGN_RIGHT);
+  d.editor->linenumber_format("%d");
+  d.editor->linenumber_fgcolor(fl_rgb_color(90, 90, 90));
+  d.editor->linenumber_bgcolor(fl_rgb_color(238, 238, 238));
+  // register after editor->buffer() so the style buffer updates before the display does
+  d.text->add_modify_callback(modifiedCb, &d);
+  tabs->add(d.page);
+  docs.push_back(std::move(owned));
+  highlight(d, false);
+  applyView(d);
+  refreshAll();
+  selectDoc(d);
+  return d;
+}
+
+void App::selectDoc(Doc &d) {
+  body->tabs->value(d.page);
+  tabChanged();
+}
+
+void App::tabChanged() {
+  Doc *d = current();
+  if (d) {
+    d->editor->take_focus();
+    if (d->checkedRev != d->rev) scheduleCheck();
+  }
+  refreshAll();
+}
+
+void App::cycleTab(int dir) {
+  int n = static_cast<int>(docs.size());
+  Doc *d = current();
+  if (!d || n < 2) return;
+  for (int i = 0; i < n; ++i)
+    if (docs[i].get() == d) {
+      selectDoc(*docs[(i + dir + n) % n]);
+      return;
+    }
+}
+
+void App::newDoc() { addDoc(fs::path(), FileData()); }
+
+bool App::openFile(const fs::path &p) {
+  std::error_code ec;
+  fs::path abs = fs::absolute(p, ec).lexically_normal();
+  for (auto &d : docs)
+    if (!d->path.empty() && samePath(d->path, abs)) {
+      selectDoc(*d);
+      return true;
+    }
+  FileData data;
+  std::string err;
+  if (!readFile(abs, data, err)) {
+    error("Cannot open file", u8(abs) + "\n" + err);
+    return false;
+  }
+  Doc &d = addDoc(abs, data);
+  d.mtime = fs::last_write_time(abs, ec);
+  return true;
+}
+
+void App::chooseOpen() {
+  Fl_Native_File_Chooser fc(Fl_Native_File_Chooser::BROWSE_FILE);
+  fc.title("Open File");
+  fc.filter("C sources\t*.{c,h}\nAll files\t*");
+  std::string dir = u8(workspace);
+  fc.directory(dir.c_str());
+  int r = fc.show();
+  if (r == 0) openFile(fromU8(fc.filename()));
+  else if (r < 0) error("Open failed", fc.errmsg());
+}
+
+bool App::writeDoc(Doc &d, const fs::path &path) {
+  char *t = d.text->text();
+  std::string text = t;
+  free(t);
+  std::string out = d.bom ? "\xEF\xBB\xBF" : "";
+  if (d.crlf) {
+    for (char c : text) {
+      if (c == '\n') out += '\r';
+      out += c;
+    }
+  } else {
+    out += text;
+  }
+  std::string err;
+  if (!writeFile(path, out, err)) {
+    error("Save failed", u8(path) + "\n" + err + "\n\nYour changes are still in the editor.");
+    return false;
+  }
+  std::error_code ec;
+  d.path = path;
+  d.saved = text;
+  d.modified = false;
+  d.mtime = fs::last_write_time(path, ec);
+  for (auto &other : docs) other->checkedRev = 0; // headers may have changed
+  highlight(d, true);
+  scheduleCheck();
+  refreshAll();
+  return true;
+}
+
+bool App::save(Doc &d) {
+  if (d.path.empty()) return saveAs(d);
+  std::error_code ec;
+  auto now = fs::last_write_time(d.path, ec);
+  if (!ec && now != d.mtime) {
+    fl_message_title("File changed on disk");
+    if (fl_choice("'%s' was modified by another program. Overwrite it?", "Cancel", "Overwrite", nullptr,
+                  escLabel(d.name()).c_str()) != 1)
+      return false;
+  }
+  return writeDoc(d, d.path);
+}
+
+bool App::saveAs(Doc &d) {
+  Fl_Native_File_Chooser fc(Fl_Native_File_Chooser::BROWSE_SAVE_FILE);
+  fc.title("Save As");
+  fc.options(Fl_Native_File_Chooser::SAVEAS_CONFIRM | Fl_Native_File_Chooser::NEW_FOLDER);
+  fc.filter("C sources\t*.{c,h}\nAll files\t*");
+  std::string dir = u8(d.path.empty() ? workspace : d.path.parent_path());
+  std::string name = d.path.empty() ? d.untitled + ".c" : d.name();
+  fc.directory(dir.c_str());
+  fc.preset_file(name.c_str());
+  int r = fc.show();
+  if (r != 0) {
+    if (r < 0) error("Save As failed", fc.errmsg());
+    return false;
+  }
+  std::error_code ec;
+  fs::path p = fs::absolute(fromU8(fc.filename()), ec).lexically_normal();
+  for (auto &other : docs)
+    if (other.get() != &d && !other->path.empty() && samePath(other->path, p)) {
+      error("Save As failed", "That file is open in another tab. Close that tab first.");
+      return false;
+    }
+  if (!writeDoc(d, p)) return false;
+  refreshTree();
+  return true;
+}
+
+void App::saveAll() {
+  Doc *before = current();
+  for (auto &d : docs) {
+    if (!d->modified) continue;
+    if (d->path.empty()) selectDoc(*d);
+    if (!save(*d)) break;
+  }
+  if (before) selectDoc(*before);
+}
+
+bool App::confirmDiscard(Doc &d) {
+  if (!d.modified) return true;
+  selectDoc(d);
+  fl_message_title("Unsaved changes");
+  int c = fl_choice("'%s' has unsaved changes.", "Cancel", "Save", "Discard", escLabel(d.name()).c_str());
+  if (c == 1) return save(d);
+  return c == 2;
+}
+
+void App::removeDoc(Doc &d) {
+  size_t i = 0;
+  while (i < docs.size() && docs[i].get() != &d) ++i;
+  checker.cancel();
+  d.text->remove_modify_callback(modifiedCb, &d);
+  Fl::focus(nullptr);
+  body->tabs->remove(d.page);
+  delete d.page; // destroy the editor before its buffers
+  delete d.text;
+  delete d.style;
+  docs.erase(docs.begin() + static_cast<std::ptrdiff_t>(i));
+  if (!docs.empty()) selectDoc(*docs[std::min(i, docs.size() - 1)]);
+  refreshAll();
+}
+
+void App::closeDoc(int id) {
+  Doc *d = byId(id);
+  if (d && confirmDiscard(*d)) {
+    Doc *again = byId(id);
+    if (again) removeDoc(*again);
+  }
+}
+
+bool App::closeAll() {
+  for (auto &d : docs)
+    if (!confirmDiscard(*d)) return false;
+  while (!docs.empty()) removeDoc(*docs.back());
+  return true;
+}
+
+void App::quit() {
+  if (Fl::modal() && Fl::modal() != win) return;
+  if (!closeAll()) return;
+  Fl::remove_timeout(checkTimer, this);
+  checker.stop();
+  findWin->hide();
+  win->hide();
+}
+

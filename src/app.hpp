@@ -1,0 +1,173 @@
+#pragma once
+#include "widgets.hpp"
+#include "highlight.hpp"
+
+enum Cmd {
+  CMD_WORKSPACE, CMD_REFRESH, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVE_AS, CMD_SAVE_ALL, CMD_CLOSE,
+  CMD_QUIT, CMD_UNDO, CMD_REDO, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_SELECT_ALL, CMD_FIND,
+  CMD_REPLACE, CMD_GOTO, CMD_WRAP, CMD_PANEL, CMD_NEXT_TAB, CMD_PREV_TAB, CMD_ZOOM_IN,
+  CMD_ZOOM_OUT, CMD_ZOOM_RESET, CMD_CHECK, CMD_FONT, CMD_KEYS, CMD_ABOUT
+};
+
+static const int DEFAULT_FONT_SIZE = 14;
+
+class App {
+public:
+  MainWindow *win = nullptr;
+  Fl_Menu_Bar *menu = nullptr;
+  Body *body = nullptr;
+  Fl_Box *stPos = nullptr, *stEnc = nullptr, *stMod = nullptr, *stCheck = nullptr;
+  Fl_Group *status = nullptr;
+
+  fs::path workspace;
+  std::vector<std::unique_ptr<Doc>> docs;
+  int nextId = 1, untitledNo = 1;
+  Fl_Font font = FL_COURIER;
+  int fontSize = DEFAULT_FONT_SIZE;
+  bool wrap = true;
+  Fl_Text_Display::Style_Table_Entry styles[STYLE_COUNT];
+  Checker checker;
+
+  struct Node { fs::path path; bool dir; bool loaded; };
+  std::map<const Fl_Tree_Item *, Node> nodes;
+  std::vector<Diag> shown; // entries matching the rows of the problem panel
+
+  Fl_Double_Window *findWin = nullptr;
+  Fl_Input *findIn = nullptr, *replIn = nullptr;
+  Fl_Check_Button *findCase = nullptr;
+  Fl_Button *replOne = nullptr, *replAll = nullptr;
+  Fl_Box *findMsg = nullptr;
+
+  // ---------------------------------------------------------- User interface
+  void build();
+
+  Fl_Box * statusBox(int X, int W);
+
+  void buildMenu();
+
+  static void menuCb(Fl_Widget *, void *data);
+
+  void setToggle(Cmd c, bool on);
+
+  void command(Cmd c);
+
+  // ---------------------------------------------------------- Documents
+  Doc * current();
+  Doc * byId(int id);
+
+  Doc & addDoc(const fs::path &path, const FileData &data);
+
+  void selectDoc(Doc &d);
+
+  void tabChanged();
+
+  void cycleTab(int dir);
+
+  void newDoc();
+
+  bool openFile(const fs::path &p);
+
+  void chooseOpen();
+
+  bool writeDoc(Doc &d, const fs::path &path);
+
+  bool save(Doc &d);
+
+  bool saveAs(Doc &d);
+
+  void saveAll();
+
+  // returns true if the document may be discarded
+  bool confirmDiscard(Doc &d);
+
+  void removeDoc(Doc &d);
+
+  void closeDoc(int id);
+
+  // Close only after every prompt succeeds; cancelling any one changes nothing
+  bool closeAll();
+
+  void quit();
+
+  // ---------------------------------------------------------- Editor appearance
+  void buildStyles();
+
+  void applyView(Doc &d);
+
+  void updateLineNumberWidth(Doc &d);
+
+  void setFont(Fl_Font f, int size);
+
+  void chooseFont();
+
+  // Restyle; without redisplay, the style buffer selection tells the display what to redraw
+  void highlight(Doc &d, bool redisplay);
+
+  static void modifiedCb(int pos, int inserted, int deleted, int, const char *, void *data);
+
+  // ---------------------------------------------------------- Syntax checking
+  static void checkTimer(void *p);
+
+  void scheduleCheck();
+
+  void runCheck();
+
+  static void resultsReady(void *);
+
+  void refreshProblems();
+
+  void problemClicked();
+
+  void jumpTo(Doc &d, int line, int col);
+
+  void togglePanel();
+
+  // ---------------------------------------------------------- Status and tabs
+  void updateStatus();
+
+  void updateLabels();
+
+  void refreshAll();
+
+  static void error(const char *title, const std::string &msg);
+
+  // ---------------------------------------------------------- Directory tree
+  void forgetChildren(Fl_Tree_Item *it);
+
+  void populate(Fl_Tree_Item *item);
+
+  void collectOpen(Fl_Tree_Item *it, std::set<std::string> &open);
+
+  void restoreOpen(Fl_Tree_Item *it, const std::set<std::string> &open);
+
+  void loadTree(const std::set<std::string> &open);
+
+  void refreshTree();
+
+  void activate(Fl_Tree_Item *item, bool toggleDir);
+
+  void treeEvent();
+
+  bool setWorkspace(const fs::path &p);
+
+  void chooseWorkspace();
+
+  // ---------------------------------------------------------- Find / replace / go to line
+  void buildFindDialog();
+
+  void showFind(bool replace);
+
+  // Text copy used for matching (case-insensitive folds ASCII only, byte length unchanged)
+  std::string searchable(const char *s);
+  std::string docText(Doc &d);
+
+  bool find(bool forward);
+
+  void replaceOne();
+
+  void replaceAll();
+
+  void gotoLine();
+
+  static App *instance;
+};
