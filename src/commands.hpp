@@ -13,7 +13,7 @@ enum Cmd {
   CMD_ZOOM_OUT, CMD_ZOOM_RESET, CMD_CHECK, CMD_FONT, CMD_KEYS, CMD_ABOUT,
   CMD_PALETTE, CMD_QUICK_OPEN, CMD_NEXT_PROBLEM, CMD_PREV_PROBLEM, CMD_FOCUS, CMD_FOCUS_BACK,
   CMD_SMALLER_TREE, CMD_LARGER_TREE, CMD_SMALLER_PANEL, CMD_LARGER_PANEL, CMD_DATABASE,
-  CMD_LANGUAGE, CMD_REBIND, CMD_NEW_CPP
+  CMD_LANGUAGE, CMD_REBIND, CMD_NEW_CPP, CMD_PREFERENCES
 };
 
 struct CommandSpec {
@@ -23,6 +23,7 @@ struct CommandSpec {
   Fl_Shortcut shortcut;
   int flags = 0;
   bool needsDocument = false;
+  bool showInMenu = true;
 };
 
 const std::vector<CommandSpec> &commandSpecs();

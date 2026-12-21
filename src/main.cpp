@@ -22,10 +22,10 @@ int main(int argc, char **argv) {
 #endif
 
   Fl::scheme("base");
-  Fl::background(232, 232, 232);
-  Fl::background2(255, 255, 255);
-  Fl::foreground(16, 16, 16);
-  Fl::set_color(FL_SELECTION_COLOR, 30, 80, 150);
+  Fl::background(229, 232, 237);
+  Fl::background2(248, 248, 246);
+  Fl::foreground(42, 49, 59);
+  Fl::set_color(FL_SELECTION_COLOR, 205, 221, 240);
   Fl::keyboard_screen_scaling(0); // Ctrl +/-/0 change the font size, not the GUI scale
   Fl::lock(); // enable multithreading support (Fl::awake)
 

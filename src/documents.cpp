@@ -60,8 +60,6 @@ Doc & App::addDoc(const fs::path &path, const FileData &data, SourceLanguage unt
   d.editor->cursor_style(Fl_Text_Display::SIMPLE_CURSOR);
   d.editor->linenumber_align(FL_ALIGN_RIGHT);
   d.editor->linenumber_format("%d");
-  d.editor->linenumber_fgcolor(fl_rgb_color(90, 90, 90));
-  d.editor->linenumber_bgcolor(fl_rgb_color(238, 238, 238));
   // register after editor->buffer() so the style buffer updates before the display does
   d.text->add_modify_callback(modifiedCb, &d);
   tabs->add(d.page);
@@ -79,6 +77,7 @@ void App::selectDoc(Doc &d) {
 }
 
 void App::tabChanged() {
+  colorTabs();
   Doc *d = current();
   if (d) {
     d->editor->take_focus();

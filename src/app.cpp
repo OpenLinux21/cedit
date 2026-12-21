@@ -31,6 +31,7 @@ void App::build() {
   body->end();
 
   status = new Fl_Group(0, 800 - STATUS_H, 1200, STATUS_H);
+  status->box(FL_FLAT_BOX);
   stPos = statusBox(PAD, 150);
   stEnc = statusBox(PAD + 150, 150);
   stMod = statusBox(PAD + 300, 90);
@@ -53,9 +54,7 @@ void App::build() {
   tree->onEnter = [this](Fl_Tree_Item *it) { activate(it, true); };
 
   body->tabs->handle_overflow(Fl_Tabs::OVERFLOW_PULLDOWN);
-  body->tabs->selection_color(FL_WHITE);
   body->tabs->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->tabChanged(); }, this);
-  body->welcome->labelcolor(fl_rgb_color(70, 70, 70));
 
   body->vsplit->onDrag = [this](int ex) {
     body->treeW = std::max(120, std::min(ex - body->x() - PAD, body->w() - 320 - 2 * PAD));
@@ -76,8 +75,8 @@ void App::build() {
   body->problems->when(FL_WHEN_RELEASE_ALWAYS);
   body->problems->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->problemClicked(); }, this);
 
-  buildStyles();
   buildFindDialog();
+  applyAppearance();
   body->layout();
   refreshAll();
 }
@@ -92,9 +91,9 @@ Fl_Box * App::statusBox(int X, int W) {
 void App::buildMenu() {
   menu->clear();
   for (const auto &spec : commandSpecs()) {
+    if (!spec.showInMenu) continue;
     int flags = spec.flags;
-    if ((spec.command == CMD_WRAP && wrap) ||
-        (spec.command == CMD_PANEL && !(body ? body->collapsed : settings.panelCollapsed)))
+    if (spec.command == CMD_PANEL && !(body ? body->collapsed : settings.panelCollapsed))
       flags |= FL_MENU_VALUE;
     menu->add(tr(spec.menuPath), bindings.shortcut(spec.command), menuCb,
               reinterpret_cast<void *>(static_cast<intptr_t>(spec.command)), flags);
@@ -138,8 +137,9 @@ void App::command(Cmd c) {
     case CMD_GOTO: gotoLine(); break;
     case CMD_WRAP:
       wrap = !wrap;
-      setToggle(CMD_WRAP, wrap);
+      settings.wrap = wrap;
       for (auto &doc : docs) applyView(*doc);
+      savePreferences();
       break;
     case CMD_PANEL: togglePanel(); break;
     case CMD_NEXT_TAB: cycleTab(1); break;
@@ -152,7 +152,7 @@ void App::command(Cmd c) {
       runCheck();
       break;
     case CMD_FONT: chooseFont(); break;
-    case CMD_KEYS: commandPalette(false, true); break;
+    case CMD_KEYS: commandPalette(CommandList::Shortcuts); break;
     case CMD_ABOUT:
       fl_message_title(tr("About"));
       fl_message("%s", tr("cedit: a lightweight C/C++ IDE\nFLTK, libclang and clangd"));
@@ -176,7 +176,8 @@ void App::command(Cmd c) {
       break;
     case CMD_DATABASE: chooseDatabase(); break;
     case CMD_LANGUAGE: chooseLocale(); break;
-    case CMD_REBIND: commandPalette(true); break;
+    case CMD_REBIND: commandPalette(CommandList::Rebind); break;
+    case CMD_PREFERENCES: showPreferences(); break;
   }
   updateStatus();
 }

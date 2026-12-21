@@ -58,6 +58,8 @@ void settingsTest(const fs::path &root) {
   environment("XDG_STATE_HOME", state);
   auto settings = Settings::load();
   require(settings.locale == "en_US" && settings.fontSize == 14, "configuration defaults");
+  require(colorValue(settings.interfaceOverrides, interfaceColors[EditorBg]) ==
+          interfaceColors[EditorBg].rgb, "default editor color without overrides");
   settings.locale = "unavailable";
   settings.fontSize = 21;
   settings.wrap = false;
@@ -65,6 +67,8 @@ void settingsTest(const fs::path &root) {
   settings.workspace = root;
   settings.recentFiles = {root / "file.cpp"};
   settings.shortcuts = {{"file.quickOpen", "Ctrl+K"}, {"file.open", "Ctrl+S"}};
+  settings.interfaceOverrides["editor"] = 0xDCE7EC;
+  settings.syntaxOverrides["function"] = 0x000000;
   std::string error;
   require(settings.save(error), "save configuration and state");
   require(fs::exists(config / "cedit" / "settings.json"), "XDG config location");
@@ -72,11 +76,14 @@ void settingsTest(const fs::path &root) {
   settings = Settings::load();
   require(settings.fontSize == 21 && !settings.wrap && settings.panelCollapsed &&
           settings.workspace == root && settings.recentFiles.size() == 1, "configuration round trip");
+  require(settings.interfaceOverrides.at("editor") == 0xDCE7EC &&
+          settings.syntaxOverrides.at("function") == 0, "palette override round trip, including black");
   require(std::string(setUiLocale(settings.locale)) == "en_US" && uiLocales().size() == 1, "locale fallback");
   require(message("{1} {0}", {"first", "second"}) == "second first", "message arguments");
   CommandBindings bindings;
   bindings.load(settings.shortcuts);
   require(bindings.shortcut(CMD_QUICK_OPEN) == (FL_CTRL | 'k'), "custom binding");
+  require(bindings.shortcut(CMD_PREFERENCES) == (FL_CTRL | ','), "settings have a keyboard entry point");
   require(bindings.shortcut(CMD_OPEN) == (FL_CTRL | 'o') && !bindings.issues().empty(), "key conflict");
   require(!bindings.rebind(CMD_OPEN, "c", error), "plain letters remain available for editing");
   bindings.load({{"file.save", "Ctrl+K"}, {"file.open", "Ctrl+S"}});
@@ -84,6 +91,13 @@ void settingsTest(const fs::path &root) {
           bindings.shortcut(CMD_SAVE) == (FL_CTRL | 'k') && bindings.issues().empty(),
           "reuse a key freed by an override regardless of command order");
 
+  write(config / "cedit" / "settings.json",
+        R"({"interfaceColors":{"editor":"#a1B2c3","status":"#12Z456","tree":3},"fontSize":18})");
+  const auto partial = Settings::load();
+  require(partial.fontSize == 18 && partial.interfaceOverrides.size() == 1 &&
+          partial.interfaceOverrides.at("editor") == 0xA1B2C3 &&
+          colorValue(partial.interfaceOverrides, interfaceColors[StatusBg]) == interfaceColors[StatusBg].rgb,
+          "invalid or absent colors fall back individually");
   write(config / "cedit" / "settings.json", "{bad");
   require(Settings::load().fontSize == 14 && Settings::load().panelCollapsed, "corrupt configuration fallback");
 #ifndef _WIN32
@@ -152,12 +166,28 @@ void languageTest(const fs::path &root, bool serverAvailable) {
   AnalysisFixture fixture;
   fixture.analysis.workspace(root, database);
   const std::string text = u8"#include \"project.hpp\"\n#ifndef CEDIT_TEST\n#error Wrong compilation database\n"
-                           "#endif\nnamespace demo { int f() { /* 😀 */ return missing + answer; } }\n";
+                            "#endif\nnamespace demo { int f() { /* 😀 */ return missing + answer; } }\n"
+                            "#define LOCAL_LIMIT 5\n"
+                            "struct Widget { int field; };\n"
+                            "enum Token { Constant };\n"
+                            "int process(Widget widget) { return widget.field + Constant + LOCAL_LIMIT; }\n"
+                            "int invoke() { return process(Widget{}); }\n";
   fixture.analysis.analyze({1, 1, file, SourceLanguage::Cpp, text});
   for (const auto &result : fixture.wait(1, 1)) {
     if (result.hasStyles) {
-      require(result.styles.size() == text.size() && result.styles[text.find("namespace")] == 'B' &&
-              result.styles[text.find("/*")] == 'H', "libclang C++ keyword and UTF-8 comment styles");
+      require(result.styles.size() == text.size(), "one style per byte, including UTF-8");
+      const auto hasStyle = [&](std::string_view word, char style, size_t offset = 0) {
+        const auto begin = text.find(word, offset);
+        return begin != text.npos && result.styles.compare(begin, word.size(), std::string(word.size(), style)) == 0;
+      };
+      require(hasStyle("namespace", Keyword) && hasStyle(u8"/* 😀 */", Comment),
+              "libclang C++ keyword and UTF-8 comment styles");
+      require(hasStyle("demo", Namespace) && hasStyle("Widget", UserType) &&
+              hasStyle("process", Function) && hasStyle("process", Function, text.find("int invoke")) &&
+              hasStyle("field", Member, text.find("return widget")) &&
+              hasStyle("Constant", EnumConstant, text.find("return widget")) &&
+              hasStyle("LOCAL_LIMIT", Macro) && hasStyle("LOCAL_LIMIT", Macro, text.find("return widget")) &&
+              hasStyle("+", Punctuation), "semantic roles in C++ declarations and function bodies");
       continue;
     }
     if (!serverAvailable) {
@@ -186,7 +216,8 @@ void languageTest(const fs::path &root, bool serverAvailable) {
   fixture.analysis.analyze({2, 1, {}, SourceLanguage::C, cText});
   for (const auto &result : fixture.wait(2, 1)) {
     if (result.hasStyles) {
-      require(!result.styles.empty() && result.styles.front() == 'C', "libclang highlights an untitled C file");
+      require(!result.styles.empty() && result.styles.front() == BuiltinType,
+              "libclang highlights an untitled C file");
     } else {
       require(result.status == AnalysisStatus::Ready && !result.diagnostics.empty() &&
               result.diagnostics.front().message.find("undeclared_c_name") != std::string::npos,

@@ -16,7 +16,7 @@ void lexC(const std::string &s, std::string &st) {
   auto identChar = [&](unsigned char c) { return identStart(c) || std::isdigit(c); };
 
   const size_t n = s.size();
-  st.assign(n, 'A');
+  st.assign(n, Plain);
   auto paint = [&](size_t a, size_t b, char c) { std::fill(st.begin() + a, st.begin() + b, c); };
   bool lineStart = true, inPP = false, include = false;
   size_t i = 0;
@@ -28,18 +28,18 @@ void lexC(const std::string &s, std::string &st) {
       ++i;
       continue;
     }
-    if (std::isspace(c)) { st[i] = inPP ? 'G' : 'A'; ++i; continue; }
+    if (std::isspace(c)) { st[i] = inPP ? Preprocessor : Plain; ++i; continue; }
     if (c == '/' && i + 1 < n && s[i + 1] == '/') {
       size_t e = i;
       while (e < n && !(s[e] == '\n' && s[e - 1] != '\\')) ++e;
-      paint(i, e, 'H');
+      paint(i, e, Comment);
       i = e;
       continue;
     }
     if (c == '/' && i + 1 < n && s[i + 1] == '*') {
       size_t e = s.find("*/", i + 2);
       e = e == std::string::npos ? n : e + 2;
-      paint(i, e, 'H');
+      paint(i, e, Comment);
       i = e;
       continue;
     }
@@ -51,7 +51,7 @@ void lexC(const std::string &s, std::string &st) {
       include = s.compare(w, e - w, "include") == 0;
       inPP = true;
       lineStart = false;
-      paint(i, e, 'G');
+      paint(i, e, Preprocessor);
       i = e;
       continue;
     }
@@ -60,7 +60,7 @@ void lexC(const std::string &s, std::string &st) {
       size_t e = i + 1;
       while (e < n && s[e] != '>' && s[e] != '\n') ++e;
       if (e < n && s[e] == '>') ++e;
-      paint(i, e, 'D');
+      paint(i, e, StringLiteral);
       i = e;
       continue;
     }
@@ -78,7 +78,7 @@ void lexC(const std::string &s, std::string &st) {
         ++e;
       }
       if (e < n && s[e] == quote) ++e;
-      paint(i, e, quote == '"' ? 'D' : 'E');
+      paint(i, e, quote == '"' ? StringLiteral : CharacterLiteral);
       i = e;
       continue;
     }
@@ -93,7 +93,7 @@ void lexC(const std::string &s, std::string &st) {
         if (!(std::isalnum(d) || d == '.' || d == '_' || d == '\'' || sign)) break;
         ++e;
       }
-      paint(i, e, 'F');
+      paint(i, e, Number);
       i = e;
       continue;
     }
@@ -101,14 +101,15 @@ void lexC(const std::string &s, std::string &st) {
       size_t e = i + 1;
       while (e < n && identChar(static_cast<unsigned char>(s[e]))) ++e;
       std::string w = s.substr(i, e - i);
-      char style = inPP ? 'G' : 'A';
-      if (keywords.count(w)) style = 'B';
-      else if (types.count(w) || (w.size() > 2 && w.compare(w.size() - 2, 2, "_t") == 0)) style = 'C';
+      char style = inPP ? Preprocessor : Plain;
+      if (keywords.count(w)) style = Keyword;
+      else if (types.count(w) || (w.size() > 2 && w.compare(w.size() - 2, 2, "_t") == 0))
+        style = BuiltinType;
       paint(i, e, style);
       i = e;
       continue;
     }
-    st[i] = inPP ? 'G' : 'A';
+    st[i] = inPP ? Preprocessor : std::ispunct(c) ? Punctuation : Plain;
     ++i;
   }
 }

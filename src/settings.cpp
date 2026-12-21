@@ -81,6 +81,23 @@ bool writeJson(const fs::path &directory, const char *name, const Json &json, st
   error = u8(path) + ": " + error;
   return false;
 }
+
+ColorOverrides readColors(const Json &config, const char *key) {
+  ColorOverrides colors;
+  const auto values = config.find(key);
+  if (values != config.end() && values->is_object())
+    for (auto it = values->begin(); it != values->end(); ++it)
+      if (it->is_string())
+        if (const auto rgb = parseColor(it->get_ref<const std::string &>()))
+          colors[it.key()] = *rgb;
+  return colors;
+}
+
+Json writeColors(const ColorOverrides &colors) {
+  auto json = Json::object();
+  for (const auto &[id, rgb] : colors) json[id] = colorText(rgb);
+  return json;
+}
 }
 
 Settings Settings::load() {
@@ -94,6 +111,8 @@ Settings Settings::load() {
   if (bindings != config.end() && bindings->is_object())
     for (auto it = bindings->begin(); it != bindings->end(); ++it)
       if (it->is_string()) settings.shortcuts[it.key()] = it->get<std::string>();
+  settings.interfaceOverrides = readColors(config, "interfaceColors");
+  settings.syntaxOverrides = readColors(config, "syntaxColors");
 
   const auto state = readJson(userDirectory(true), "session.json");
   settings.width = std::clamp(value(state, "width", settings.width), 720, 7680);
@@ -114,9 +133,15 @@ Settings Settings::load() {
   return settings;
 }
 
-bool Settings::save(std::string &error) const {
+bool Settings::savePreferences(std::string &error) const {
   const Json config = {{"locale", locale}, {"font", font}, {"fontSize", fontSize},
-                       {"wordWrap", wrap}, {"shortcuts", shortcuts}};
+                        {"wordWrap", wrap}, {"shortcuts", shortcuts},
+                        {"interfaceColors", writeColors(interfaceOverrides)},
+                        {"syntaxColors", writeColors(syntaxOverrides)}};
+  return writeJson(userDirectory(false), "settings.json", config, error);
+}
+
+bool Settings::save(std::string &error) const {
   Json recent = Json::array();
   for (const auto &path : recentFiles) recent.push_back(u8(path));
   const Json state = {{"width", width}, {"height", height}, {"treeWidth", treeWidth},
@@ -124,7 +149,7 @@ bool Settings::save(std::string &error) const {
                       {"workspace", u8(workspace)}, {"compilationDirectory", u8(compilationDirectory)},
                       {"recentFiles", std::move(recent)}};
   std::string stateError;
-  const bool configOk = writeJson(userDirectory(false), "settings.json", config, error);
+  const bool configOk = savePreferences(error);
   const bool stateOk = writeJson(userDirectory(true), "session.json", state, stateError);
   if (!stateOk) error += (error.empty() ? "" : "\n") + stateError;
   return configOk && stateOk;

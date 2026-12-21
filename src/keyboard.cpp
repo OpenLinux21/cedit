@@ -12,12 +12,15 @@ bool App::commandAvailable(Cmd command) {
   return false;
 }
 
-void App::commandPalette(bool rebind, bool shortcutsOnly) {
+void App::commandPalette(CommandList mode) {
+  const bool rebind = mode == CommandList::Rebind;
+  const bool viewOnly = mode == CommandList::ViewShortcuts;
+  const bool shortcutsOnly = mode == CommandList::Shortcuts || viewOnly;
   std::vector<PickerRow> rows;
   for (const auto &spec : commandSpecs()) {
     if ((!rebind && spec.command == CMD_PALETTE) ||
         (shortcutsOnly && (!bindings.shortcut(spec.command) || spec.command == CMD_KEYS))) continue;
-    const bool enabled = rebind || commandAvailable(spec.command);
+    const bool enabled = viewOnly || rebind || commandAvailable(spec.command);
     auto key = bindings.shortcut(spec.command);
     std::string detail = key ? fl_shortcut_label(key) : "";
     if (!enabled) detail += detail.empty() ? tr("Unavailable") : message(" · {0}", {tr("Unavailable")});
@@ -25,7 +28,7 @@ void App::commandPalette(bool rebind, bool shortcutsOnly) {
   }
   const auto picked = pick(rebind ? tr("Change Shortcut") :
                            shortcutsOnly ? tr("Keyboard Shortcuts") : tr("Command Palette"), std::move(rows));
-  if (!picked) return;
+  if (!picked || viewOnly) return;
   const auto selected = static_cast<Cmd>(*picked);
   if (!rebind) {
     command(selected);
@@ -47,6 +50,7 @@ void App::commandPalette(bool rebind, bool shortcutsOnly) {
     if (value.empty()) settings.shortcuts.erase(spec.id);
     else settings.shortcuts[spec.id] = value;
     buildMenu();
+    savePreferences();
     return;
   }
 }
@@ -60,6 +64,7 @@ void App::chooseLocale() {
     const auto &locale = uiLocales()[*selection];
     if (settings.locale == locale.id) return;
     settings.locale = locale.id;
+    savePreferences();
     fl_message("%s", tr("Restart cedit to apply the selected language."));
   }
 }

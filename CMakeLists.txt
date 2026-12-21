@@ -29,6 +29,7 @@ add_library(cedit_support STATIC
     src/highlight.cpp
     src/i18n.cpp
     src/language.cpp
+    src/palette.cpp
     src/settings.cpp
 )
 target_include_directories(cedit_support PUBLIC src)
@@ -39,12 +40,14 @@ target_link_libraries(cedit_support PUBLIC fltk::fltk PRIVATE Threads::Threads l
 add_executable(cedit
     src/main.cpp
     src/app.cpp
+    src/appearance.cpp
     src/diagnostics.cpp
     src/documents.cpp
     src/editor_view.cpp
     src/find.cpp
     src/keyboard.cpp
     src/picker.cpp
+    src/preferences.cpp
     src/workspace.cpp
 )
 target_link_libraries(cedit PRIVATE cedit_support)

@@ -6,6 +6,9 @@
 #include "settings.hpp"
 
 static const int DEFAULT_FONT_SIZE = 14;
+Fl_Color displayColor(std::uint32_t rgb);
+
+enum class CommandList { Run, Rebind, Shortcuts, ViewShortcuts };
 
 class App {
 public:
@@ -51,13 +54,15 @@ public:
 
   void command(Cmd c);
   bool commandAvailable(Cmd c);
-  void commandPalette(bool rebind = false, bool shortcutsOnly = false);
+  void commandPalette(CommandList mode = CommandList::Run);
   void quickOpen();
   void focusPane(int direction);
   void cycleProblem(int direction);
   void chooseDatabase();
   void configureAnalysis(fs::path directory = {});
   void chooseLocale();
+  void showPreferences();
+  void savePreferences();
   void rememberFile(const fs::path &path);
   void saveSettings();
   void restoreFont();
@@ -102,6 +107,10 @@ public:
 
   // ---------------------------------------------------------- Editor appearance
   void buildStyles();
+  Fl_Color uiColor(UiColor region) const;
+  void colorTextDisplay(Fl_Text_Display &view) const;
+  void colorTabs();
+  void applyAppearance();
 
   void applyView(Doc &d);
 

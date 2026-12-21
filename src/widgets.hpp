@@ -50,6 +50,11 @@ public:
     add_key_binding(FL_KP_Enter, FL_TEXT_EDITOR_ANY_STATE, newline);
   }
   int handle(int e) override {
+    if (e == FL_MOUSEWHEEL) {
+      if (!Fl::event_inside(this)) return 0;
+      Fl_Text_Editor::handle(e);
+      return 1; // Keep wheel events within the editor even when its scrollbar is at an end.
+    }
     if (e == FL_KEYBOARD && appKey()) return 1;
     int r = Fl_Text_Editor::handle(e);
     if (e == FL_KEYBOARD || e == FL_PUSH || e == FL_DRAG || e == FL_RELEASE || e == FL_PASTE)
