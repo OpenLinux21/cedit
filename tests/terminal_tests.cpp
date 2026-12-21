@@ -1,6 +1,7 @@
 #include "pty_process.hpp"
 #include "terminal_panel.hpp"
 #include "terminal_session.hpp"
+#include "widgets.hpp"
 
 #include <FL/Fl.H>
 #include <FL/Fl_Window.H>
@@ -163,12 +164,62 @@ void widgets() {
   }
 }
 
+void documentLayout() {
+  Fl_Window window(800, 400);
+  Body body(0, 0, window.w(), window.h());
+  body.tree = new Fl_Tree(0, 0, 1, 1);
+  body.treeTitle = new Fl_Box(0, 0, 1, 1);
+  body.treeNew = new Fl_Button(0, 0, 1, 1);
+  body.vsplit = new Splitter(true);
+  body.hsplit = new Splitter(false);
+  body.tabs = new DocumentTabs(0, 0, 1, 1);
+  body.tabs->end();
+  body.welcome = new Fl_Box(0, 0, 1, 1);
+  body.header = new Fl_Button(0, 0, 1, 1);
+  body.problems = new Fl_Hold_Browser(0, 0, 1, 1);
+  body.problemsButton = new Fl_Button(0, 0, 1, 1);
+  body.buildButton = new Fl_Button(0, 0, 1, 1);
+  body.terminalButton = new Fl_Button(0, 0, 1, 1);
+  body.terminalPane = new TerminalPanel([](PanelAction) {}, [] {}, [] { return false; });
+  body.end();
+  window.end();
+
+  body.layout();
+  check(!body.tabs->visible() && body.welcome->visible(), "empty editor shows only the welcome view");
+  body.tabs->begin();
+  auto *first = new Fl_Group(0, 0, 1, 1, "README.md");
+  first->end();
+  auto *second = new Fl_Group(0, 0, 1, 1, "untitled-1");
+  second->end();
+  body.tabs->end();
+  body.tabs->value(second);
+  body.layout();
+  check(body.tabs->visible() && !body.welcome->visible(), "welcome view cannot cover open document tabs");
+
+  body.bottom = BottomPane::Terminal;
+  body.layout();
+  check(body.tabs->visible() && !body.welcome->visible(), "docked terminal keeps document tabs visible");
+  body.terminalMaximized = true;
+  body.layout();
+  check(!body.tabs->visible() && !body.welcome->visible(), "maximized terminal hides both editor views");
+  body.bottom = BottomPane::None;
+  body.layout();
+  check(body.tabs->visible() && !body.welcome->visible(), "restoring the editor shows only the document tabs");
+  check(body.tabs->value() == second, "restoring the editor preserves the selected document");
+
+  delete second;
+  delete first;
+  body.layout();
+  check(!body.tabs->visible() && body.welcome->visible(), "closing all documents restores only the welcome view");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
   Fl::lock();
   try {
     if (argc > 1 && std::string_view(argv[1]) == "widgets") {
+      documentLayout();
       widgets();
       return 0;
     }

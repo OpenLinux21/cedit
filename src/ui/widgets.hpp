@@ -188,22 +188,26 @@ public:
     if (build) ph = std::clamp(buildH, 110, std::max(110, available - 100));
     if (term) ph = terminalMaximized ? available : std::clamp(terminalH, 120, std::max(120, available - 100));
     const int top = available - ph - (ph ? PAD : 0);
+    const bool showWorkspace = top > HEADER_H;
+    const bool hasDocuments = tabs->children() > 0;
     int X = x() + PAD, ex = X + tw + PAD, ew = inner - tw - PAD;
     treeTitle->resize(X, y(), tw - HEADER_H, HEADER_H);
     treeNew->resize(X + tw - HEADER_H, y(), HEADER_H, HEADER_H);
-    for (auto *widget : std::array<Fl_Widget *, 6>{treeTitle, treeNew, tree, vsplit, tabs, welcome}) {
-      if (top > HEADER_H) {
-        // Document tabs and the welcome view select their own visibility.
-        if (widget != tabs && widget != welcome) widget->show();
-        else if (widget == tabs ? tabs->children() > 0 : tabs->children() == 0) widget->show();
-      } else widget->hide();
+    for (auto *widget : std::array<Fl_Widget *, 4>{treeTitle, treeNew, tree, vsplit}) {
+      if (showWorkspace) widget->show();
+      else widget->hide();
     }
-    if (top > HEADER_H) {
+    // Both views occupy the same rectangle, so hide the inactive one before showing the other.
+    if (!showWorkspace || hasDocuments) welcome->hide();
+    if (!showWorkspace || !hasDocuments) tabs->hide();
+    if (showWorkspace) {
       tree->resize(X, y() + HEADER_H, tw, top - HEADER_H);
       vsplit->resize(X + tw, y(), PAD, top);
       tabs->resize(ex, y(), ew, top);
       welcome->resize(ex, y(), ew, top);
       for (int i = 0; i < tabs->children(); ++i) tabs->child(i)->resize(ex, y() + TAB_H, ew, top - TAB_H);
+      if (hasDocuments) tabs->show();
+      else welcome->show();
     }
     hsplit->resize(X, y() + top, inner, PAD);
     const auto paneY = y() + top + PAD;
