@@ -32,6 +32,13 @@ public:
   CommandBindings bindings;
   Fl_Text_Display::Style_Table_Entry styles[STYLE_COUNT];
   LanguageAnalysis analysis{[this] { Fl::awake(resultsReady, this); }};
+  project::Jobs projectJobs;
+  std::shared_ptr<const project::Model> projectModel;
+  bool projectBusy = false;
+  Fl_Double_Window *taskWindow = nullptr;
+  Fl_Hold_Browser *taskLog = nullptr;
+  Fl_Box *taskStatus = nullptr;
+  std::vector<project::Location> taskLocations;
 
   struct Node { fs::path path; bool dir; bool loaded; };
   std::map<const Fl_Tree_Item *, Node> nodes;
@@ -62,6 +69,13 @@ public:
   void cycleProblem(int direction);
   void chooseDatabase();
   void configureAnalysis(fs::path directory = {});
+  project::Request projectRequest(project::Action action);
+  void inspectProject();
+  void projectCommand(Cmd command);
+  void showTaskLog();
+  void appendTaskOutput(const std::string &text, project::Location location = {});
+  void jumpToProjectLocation(const project::Location &location);
+  static void projectTimer(void *app);
   void showPreferences(PreferencesPage page = PreferencesPage::Appearance);
   void savePreferences();
   void rememberFile(const fs::path &path);

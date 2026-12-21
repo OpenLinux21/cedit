@@ -34,6 +34,8 @@ int main(int argc, char **argv) {
   if (!app.bindings.issues().empty()) App::error(tr("Shortcut settings"), app.bindings.issues());
 
   int rc = Fl::run();
+  Fl::remove_timeout(App::projectTimer, &app);
+  app.projectJobs.stop();
   app.analysis.stop();
   return rc;
 }

@@ -98,6 +98,59 @@ Json writeColors(const ColorOverrides &colors) {
   for (const auto &[id, rgb] : colors) json[id] = colorText(rgb);
   return json;
 }
+
+ProjectSettings readProject(const Json &object) {
+  ProjectSettings settings;
+  settings.configuration = value(object, "configuration", settings.configuration);
+  settings.runProfile = value(object, "runProfile", settings.runProfile);
+  const auto builds = value(object, "builds", Json::object());
+  for (auto item = builds.begin(); builds.is_object() && item != builds.end(); ++item) {
+    project::BuildProfile profile;
+    profile.configuration = item.key();
+    const auto kind = value(*item, "system", 0);
+    if (kind >= 0 && kind <= 2) profile.system = static_cast<project::System>(kind);
+    profile.target = value(*item, "target", std::string{});
+    profile.generator = value(*item, "generator", std::string{});
+    profile.preset = value(*item, "preset", std::string{});
+    profile.cCompiler = value(*item, "cCompiler", std::string{});
+    profile.cxxCompiler = value(*item, "cxxCompiler", std::string{});
+    profile.directory = fromU8(value(*item, "directory", std::string{}));
+    profile.toolchain = fromU8(value(*item, "toolchain", std::string{}));
+    profile.variables = value(*item, "variables", std::map<std::string, std::string>{});
+    settings.builds.emplace(item.key(), std::move(profile));
+  }
+  const auto runs = value(object, "runs", Json::object());
+  for (auto item = runs.begin(); runs.is_object() && item != runs.end(); ++item) {
+    project::RunProfile profile;
+    profile.target = value(*item, "target", std::string{});
+    profile.program = fromU8(value(*item, "program", std::string{}));
+    profile.directory = fromU8(value(*item, "directory", std::string{}));
+    profile.arguments = value(*item, "arguments", std::vector<std::string>{});
+    profile.environment = value(*item, "environment", std::map<std::string, std::string>{});
+    settings.runs.emplace(item.key(), std::move(profile));
+  }
+  return settings;
+}
+
+Json writeProjects(const std::map<std::string, ProjectSettings> &projects) {
+  Json result = Json::object();
+  for (const auto &[root, settings] : projects) {
+    Json builds = Json::object(), runs = Json::object();
+    for (const auto &[name, profile] : settings.builds)
+      builds[name] = {{"system", static_cast<int>(profile.system)}, {"target", profile.target},
+                      {"generator", profile.generator}, {"preset", profile.preset},
+                      {"cCompiler", profile.cCompiler}, {"cxxCompiler", profile.cxxCompiler},
+                      {"directory", u8(profile.directory)}, {"toolchain", u8(profile.toolchain)},
+                      {"variables", profile.variables}};
+    for (const auto &[name, profile] : settings.runs)
+      runs[name] = {{"target", profile.target}, {"program", u8(profile.program)},
+                    {"directory", u8(profile.directory)}, {"arguments", profile.arguments},
+                    {"environment", profile.environment}};
+    result[root] = {{"configuration", settings.configuration}, {"runProfile", settings.runProfile},
+                    {"builds", std::move(builds)}, {"runs", std::move(runs)}};
+  }
+  return result;
+}
 }
 
 Settings Settings::load() {
@@ -114,6 +167,9 @@ Settings Settings::load() {
       if (it->is_string()) settings.shortcuts[it.key()] = it->get<std::string>();
   settings.interfaceOverrides = readColors(config, "interfaceColors");
   settings.syntaxOverrides = readColors(config, "syntaxColors");
+  const auto projects = value(config, "projects", Json::object());
+  for (auto item = projects.begin(); projects.is_object() && item != projects.end(); ++item)
+    if (item->is_object()) settings.projects.emplace(item.key(), readProject(*item));
 
   const auto state = readJson(userDirectory(true), "session.json");
   settings.width = std::clamp(value(state, "width", settings.width), 720, 7680);
@@ -138,7 +194,7 @@ bool Settings::savePreferences(std::string &error) const {
   const Json config = {{"locale", locale}, {"font", font}, {"uiFont", uiFont}, {"fontSize", fontSize},
                         {"wordWrap", wrap}, {"shortcuts", shortcuts},
                         {"interfaceColors", writeColors(interfaceOverrides)},
-                        {"syntaxColors", writeColors(syntaxOverrides)}};
+                        {"syntaxColors", writeColors(syntaxOverrides)}, {"projects", writeProjects(projects)}};
   return writeJson(userDirectory(false), "settings.json", config, error);
 }
 

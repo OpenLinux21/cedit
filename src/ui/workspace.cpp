@@ -119,6 +119,8 @@ bool App::setWorkspace(const fs::path &p) {
     return false;
   }
   workspace = abs;
+  projectModel.reset();
+  inspectProject();
   configureAnalysis(workspace == settings.workspace ? settings.compilationDirectory : fs::path{});
   loadTree({});
   updateStatus();
@@ -131,6 +133,8 @@ void App::configureAnalysis(fs::path directory) {
                               fs::is_regular_file(directory / "compile_commands.json", ec);
   if (customCompilationDirectory)
     compilationDirectory = std::move(directory);
+  else if (projectModel && !projectModel->database.empty())
+    compilationDirectory = projectModel->database.parent_path();
   else if (fs::is_regular_file(workspace / "compile_commands.json", ec))
     compilationDirectory.clear(); // keep clangd's normal per-file discovery
   else if (fs::is_regular_file(workspace / "build" / "compile_commands.json", ec))

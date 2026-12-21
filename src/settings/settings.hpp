@@ -2,9 +2,17 @@
 
 #include "file_io.hpp"
 #include "palette.hpp"
+#include "project.hpp"
 
 #include <map>
 #include <vector>
+
+struct ProjectSettings {
+  std::string configuration = "Debug";
+  std::map<std::string, project::BuildProfile> builds;
+  std::string runProfile = "Default";
+  std::map<std::string, project::RunProfile> runs;
+};
 
 struct Settings {
   std::string locale = "en_US", font, uiFont;
@@ -17,6 +25,7 @@ struct Settings {
   bool panelCollapsed = false;
   fs::path workspace, compilationDirectory;
   std::vector<fs::path> recentFiles;
+  std::map<std::string, ProjectSettings> projects;
 
   static Settings load();
   bool savePreferences(std::string &error) const;

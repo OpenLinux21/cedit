@@ -77,6 +77,7 @@ void App::build() {
   body->problems->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->problemClicked(); }, this);
 
   buildFindDialog();
+  Fl::add_timeout(0.06, projectTimer, this);
   applyAppearance();
   body->layout();
   refreshAll();
@@ -118,7 +119,7 @@ void App::command(Cmd c) {
   Doc *d = current();
   switch (c) {
     case CMD_WORKSPACE: chooseWorkspace(); break;
-    case CMD_REFRESH: refreshTree(); break;
+    case CMD_REFRESH: refreshTree(); if (!projectBusy) inspectProject(); break;
     case CMD_NEW: newDoc(); break;
     case CMD_NEW_CPP: newDoc(SourceLanguage::Cpp); break;
     case CMD_OPEN: chooseOpen(); break;
@@ -179,6 +180,12 @@ void App::command(Cmd c) {
     case CMD_LANGUAGE: showPreferences(PreferencesPage::Language); break;
     case CMD_REBIND: commandPalette(CommandList::Rebind); break;
     case CMD_PREFERENCES: showPreferences(); break;
+    case CMD_BUILD_PROFILE: case CMD_BUILD_TARGET: case CMD_PROJECT_INFO:
+    case CMD_CONFIGURE_PROJECT: case CMD_BUILD: case CMD_CAPTURE_DATABASE:
+    case CMD_BUILD_LOG: case CMD_CANCEL_BUILD: case CMD_RUN_PROFILE:
+    case CMD_RUN: case CMD_BUILD_RUN:
+      projectCommand(c);
+      break;
   }
   updateStatus();
 }

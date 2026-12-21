@@ -15,6 +15,7 @@
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using namespace std::chrono_literals;
@@ -72,6 +73,13 @@ void settingsTest(const fs::path &root) {
   settings.shortcuts = {{"file.quickOpen", "Ctrl+K"}, {"file.open", "Ctrl+S"}};
   settings.interfaceOverrides["editor"] = 0xDCE7EC;
   settings.syntaxOverrides["function"] = 0x000000;
+  auto &profiles = settings.projects[u8(root)];
+  profiles.configuration = "Release";
+  profiles.builds["Release"].target = "app";
+  profiles.runProfile = "second";
+  profiles.runs["first"].arguments = {"with spaces", ""};
+  profiles.runs["second"].target = "app";
+  profiles.runs["second"].environment = {{"RUN_MODE", "two"}};
   std::string error;
   require(settings.save(error), "save configuration and state");
   require(fs::exists(config / "cedit" / "settings.json"), "XDG config location");
@@ -83,6 +91,10 @@ void settingsTest(const fs::path &root) {
           "legacy code font and UI font list round trip");
   require(settings.interfaceOverrides.at("editor") == 0xDCE7EC &&
           settings.syntaxOverrides.at("function") == 0, "palette override round trip, including black");
+  const auto &saved = settings.projects.at(u8(root));
+  require(saved.configuration == "Release" && saved.builds.at("Release").target == "app" &&
+          saved.runProfile == "second" && saved.runs.at("first").arguments.back().empty() &&
+          saved.runs.at("second").environment.at("RUN_MODE") == "two", "independent project profiles round trip");
   require(std::string(setUiLocale(settings.locale)) == "en_US", "locale fallback");
   require(std::string(setUiLocale("zh_CN")) == "zh_CN" && std::string(tr("Settings")) == u8"设置" &&
           std::string(uiLocales().at(1).label) == "Chinese (Simplified)", "Chinese UI with English language name");
@@ -244,6 +256,92 @@ void languageTest(const fs::path &root, bool serverAvailable) {
     }
   }
 }
+
+std::vector<project::Event> waitForJob(project::Jobs &jobs, std::function<void(const project::Event &)> onEvent = {}) {
+  const auto deadline = std::chrono::steady_clock::now() + 10s;
+  std::vector<project::Event> collected;
+  while (std::chrono::steady_clock::now() < deadline) {
+    for (auto &event : jobs.take()) {
+      if (onEvent) onEvent(event);
+      collected.push_back(std::move(event));
+      if (collected.back().kind == project::Event::Kind::Finished) return collected;
+    }
+    std::this_thread::sleep_for(15ms);
+  }
+  throw std::runtime_error("project task did not finish");
+}
+
+void projectTest(const fs::path &root) {
+  const auto cmake = root / "cmake project";
+  write(cmake / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(example C)\n"
+                                 "add_library(value STATIC value.c)\nadd_executable(app main.c)\n"
+                                 "target_link_libraries(app PRIVATE value)\n");
+  write(cmake / "value.c", "int value(void) { return 7; }\n");
+  write(cmake / "main.c", "#include <stdio.h>\n#include <stdlib.h>\nint value(void);\n"
+        "int main(int argc, char **argv) { printf(\"%d %s %s\\n\", value(), argv[argc-1], getenv(\"TEST_MODE\")); }\n");
+  project::Jobs jobs;
+  project::Request request;
+  request.root = cmake;
+  request.build.target = "app";
+  request.run.arguments = {"one argument"};
+  request.run.environment = {{"TEST_MODE", "custom"}};
+  request.action = project::Action::BuildRun;
+  jobs.submit(request);
+  const auto events = waitForJob(jobs);
+  if (!events.back().success)
+    for (const auto &event : events) std::cerr << event.text << '\n';
+  require(events.back().success && events.back().elapsed.count() > 0, "CMake configure, build and run");
+  require(std::any_of(events.begin(), events.end(), [](const auto &event) { return event.text == "7 one argument custom"; }),
+          "argv and environment reach executable");
+  const auto metadata = std::find_if(events.rbegin(), events.rend(), [](const auto &event) { return !!event.model; });
+  require(metadata != events.rend() && fs::is_regular_file(metadata->model->database), "CMake exports a database");
+  const auto &targets = metadata->model->targets;
+  const auto app = std::find_if(targets.begin(), targets.end(), [](const auto &target) { return target.name == "app"; });
+  require(app != targets.end() && app->dependencies.size() == 1 && app->sources.size() == 1 &&
+          fs::is_regular_file(app->artifacts.front()), "File API artifacts, sources and dependencies");
+  request.action = project::Action::Build;
+  jobs.submit(request);
+  require(waitForJob(jobs).back().success, "second build reuses CMake build directory");
+  request.build.configuration = "Release";
+  request.action = project::Action::Configure;
+  jobs.submit(request);
+  require(waitForJob(jobs).back().success && fs::is_regular_file(cmake / ".cedit/build/Release/CMakeCache.txt"),
+          "Debug and Release use separate directories");
+
+  const auto make = root / "make project";
+  write(make / "Makefile", "all: named\nnamed:\n\t@echo make-output\n"
+                          "bad:\n\t@echo 'failed.c:12:8: error: failure' >&2; exit 3\n"
+                          "slow:\n\t@echo started; sleep 1; touch survived\n");
+  request = {};
+  request.root = make;
+  request.action = project::Action::Configure;
+  jobs.submit(request);
+  const auto enumerated = waitForJob(jobs);
+  require(enumerated.back().success &&
+          std::any_of(enumerated.begin(), enumerated.end(), [](const auto &event) {
+            return event.model && event.model->system == project::System::Make &&
+              std::any_of(event.model->targets.begin(), event.model->targets.end(), [](const auto &target) {
+                return target.name == "named";
+              });
+          }), "GNU Make target database");
+  request.action = project::Action::Build;
+  request.build.target = "bad";
+  jobs.submit(request);
+  const auto failed = waitForJob(jobs);
+  require(!failed.back().success && std::any_of(failed.begin(), failed.end(), [&](const auto &event) {
+            return event.location.file == make / "failed.c" && event.location.line == 12 && event.location.column == 8;
+          }), "stderr compiler errors have source locations; failed task reports nonzero exit");
+  request.build.target = "slow";
+  jobs.submit(request);
+  require(waitForJob(jobs, [&](const auto &event) {
+    if (event.text == "started") jobs.cancel();
+  }).back().cancelled, "cancel after live output and before the process exits");
+  std::this_thread::sleep_for(1100ms);
+  require(!fs::exists(make / "survived"), "cancel terminates descendants");
+  request.build.target = "named";
+  jobs.submit(request);
+  require(waitForJob(jobs).back().success, "can rebuild after cancellation");
+}
 }
 
 int main(int argc, char **argv) {
@@ -255,6 +353,7 @@ int main(int argc, char **argv) {
     const std::string test = argv[1];
     TestDirectory directory;
     if (test == "settings") settingsTest(directory.root);
+    else if (test == "project") projectTest(directory.root);
     else if (test == "language" || test == "missing-clangd") languageTest(directory.root, test == "language");
     else throw std::runtime_error("unknown test case");
     return 0;
