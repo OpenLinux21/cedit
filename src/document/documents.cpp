@@ -1,5 +1,7 @@
 #include "app.hpp"
 
+#include <FL/Fl_Menu_Button.H>
+
 namespace {
 fs::path documentPath(const fs::path &path) {
   std::error_code ec;
@@ -100,6 +102,7 @@ void App::tabChanged() {
     if (d->checkedRev != d->rev) scheduleCheck();
     else Fl::remove_timeout(checkTimer, this);
   }
+  revealCurrentFile();
   refreshAll();
 }
 
@@ -237,6 +240,7 @@ bool App::saveAs(Doc &d) {
     }
   if (!writeDoc(d, p)) return false;
   refreshTree(p.parent_path());
+  treeReveal = workspace_files::relativeTo(p, workspace).empty() ? fs::path{} : p;
   return true;
 }
 
@@ -281,6 +285,53 @@ void App::closeDoc(int id) {
     Doc *again = byId(id);
     if (again) removeDoc(*again);
   }
+}
+
+void App::closeOtherDocs(int id) {
+  auto *keep = byId(id);
+  if (!keep) return;
+  const int active = current() ? current()->id : id;
+  for (const auto &doc : docs) {
+    if (doc->id == id || confirmDiscard(*doc)) continue;
+    if (auto *previous = byId(active)) selectDoc(*previous);
+    return;
+  }
+  for (int i = static_cast<int>(docs.size()) - 1; i >= 0; --i)
+    if (docs[static_cast<size_t>(i)]->id != id) removeDoc(*docs[static_cast<size_t>(i)]);
+  selectDoc(*keep);
+}
+
+void App::tabContext(Fl_Widget *page) {
+  const auto id = static_cast<int>(reinterpret_cast<intptr_t>(page->user_data()));
+  auto *group = Fl_Group::current();
+  Fl_Group::current(nullptr);
+  Fl_Menu_Button popup(0, 0, 0, 0);
+  Fl_Group::current(group);
+  popup.color(uiColor(MenuBg));
+  popup.selection_color(uiColor(SelectionBg));
+  popup.add(tr("Close"), 0, nullptr, nullptr);
+  popup.add(tr("Close Other Tabs"), 0, nullptr, nullptr, docs.size() < 2 ? FL_MENU_INACTIVE : 0);
+  const bool pointer = Fl::event() == FL_PUSH;
+  const int x = pointer ? Fl::event_x() : body->tabs->x() + PAD;
+  const int y = pointer ? Fl::event_y() : body->tabs->y() + TAB_H;
+  if (const auto *picked = popup.menu_end()->pulldown(x, y, 0, 0, nullptr, &popup)) {
+    // Closing a tab mutates the widget dispatching this event.
+    const bool others = picked != popup.menu();
+    auto *request = new std::pair<int, bool>{id, others};
+    Fl::add_timeout(0, [](void *data) {
+      const std::unique_ptr<std::pair<int, bool>> selected(static_cast<std::pair<int, bool> *>(data));
+      if (selected->second) instance->closeOtherDocs(selected->first);
+      else instance->closeDoc(selected->first);
+    }, request);
+  }
+}
+
+void App::reorderTabs(int from, int to) {
+  auto *tabs = body->tabs;
+  if (from == to || from < 0 || to < 0 || from >= tabs->children() || to >= tabs->children()) return;
+  tabs->insert(*docs[from]->page, to > from ? to + 1 : to);
+  if (from < to) std::rotate(docs.begin() + from, docs.begin() + from + 1, docs.begin() + to + 1);
+  else std::rotate(docs.begin() + to, docs.begin() + from, docs.begin() + from + 1);
 }
 
 bool App::closeAll() {

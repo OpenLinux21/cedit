@@ -56,6 +56,7 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_PROBLEM_DETAILS, "analysis.problemDetails", "Problems/View Details", 0, 0, true, false},
     {CMD_DATABASE, "analysis.compilationDirectory", "&Tools/&Compilation Database...", 0, 0, false, false},
     {CMD_BUILD_PROFILE, "project.buildProfile", "&Project/Build &Configuration...", 0},
+    {CMD_SELECT_BUILD_CONFIGURATION, "project.selectBuildConfiguration", "&Project/Select Build Configuration...", 0},
     {CMD_BUILD_TARGET, "project.target", "&Project/Build &Target...", 0},
     {CMD_PROJECT_INFO, "project.model", "&Project/Project &Structure...", 0},
     {CMD_CONFIGURE_PROJECT, "project.configure", "&Project/&Configure or Enumerate Targets", 0},

@@ -8,6 +8,7 @@
 #include <FL/Fl_Hold_Browser.H>
 #include <FL/Fl_Input.H>
 #include <FL/Fl_Menu_Bar.H>
+#include <FL/Fl_Multi_Label.H>
 #include <FL/Fl_Native_File_Chooser.H>
 #include <FL/Fl_Return_Button.H>
 #include <FL/Fl_Spinner.H>
@@ -146,7 +147,15 @@ public:
       do_callback();
       return 1;
     }
-    return Fl_Hold_Browser::handle(event);
+    const int handled = Fl_Hold_Browser::handle(event);
+    if (event == FL_RELEASE && Fl::event_button() == FL_LEFT_MOUSE &&
+        Fl::event_is_click() && Fl::event_clicks() && value() > 0) {
+      int X, Y, W, H;
+      bbox(X, Y, W, H);
+      if (Fl::event_inside(X, Y, W, H))
+        if (auto *row = find_item(Fl::event_y()); row && lineno(row) == value()) do_callback();
+    }
+    return handled;
   }
 };
 
@@ -160,7 +169,7 @@ private:
   int pointerRow();
 };
 
-static const int PAD = 6, MENU_H = 28, STATUS_H = 26, TAB_H = 28, HEADER_H = 26;
+static const int PAD = 6, MENU_H = 28, TOOLBAR_H = 30, STATUS_H = 26, TAB_H = 28, HEADER_H = 26;
 
 enum class BottomPane { None, Problems, Build, Terminal };
 
@@ -245,7 +254,13 @@ public:
   std::function<void(Fl_Tree_Item *)> onEnter;
   std::function<void(Fl_Tree_Item *, bool)> onContext;
   using Fl_Tree::Fl_Tree;
+  void setArrowColor(Fl_Color color);
+  void hover(Fl_Tree_Item *item);
   int handle(int e) override {
+    if (e == FL_ENTER || e == FL_MOVE)
+      hover((Fl::event_inside(_vscroll) && _vscroll->visible()) ||
+            (Fl::event_inside(_hscroll) && _hscroll->visible()) ? nullptr : find_clicked(1));
+    if (e == FL_LEAVE || e == FL_MOUSEWHEEL || e == FL_PUSH) hover(nullptr);
     if (e == FL_PUSH && !(_vscroll->visible() && Fl::event_inside(_vscroll)) &&
         !(_hscroll->visible() && Fl::event_inside(_hscroll))) {
       auto *item = find_clicked(1);
@@ -273,6 +288,10 @@ public:
     }
     return Fl_Tree::handle(e);
   }
+
+private:
+  Fl_Tree_Item *hovered = nullptr;
+  std::unique_ptr<Fl_RGB_Image> expandArrow, collapseArrow;
 };
 
 class MainWindow : public Fl_Double_Window {
@@ -285,4 +304,15 @@ public:
     }
     return Fl_Double_Window::handle(e);
   }
+};
+
+class MainMenu : public Fl_Menu_Bar {
+public:
+  using Fl_Menu_Bar::Fl_Menu_Bar;
+  ~MainMenu() override { clearIcons(); }
+  void addIcons();
+  void clearIcons();
+
+private:
+  std::map<int, Fl_Multi_Label> labels;
 };

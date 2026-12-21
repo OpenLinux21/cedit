@@ -19,7 +19,9 @@ namespace terminal { class TerminalPanel; }
 class App {
 public:
   MainWindow *win = nullptr;
-  Fl_Menu_Bar *menu = nullptr;
+  MainMenu *menu = nullptr;
+  Fl_Group *toolbar = nullptr;
+  std::map<Cmd, Fl_Button *> toolButtons;
   Body *body = nullptr;
   Fl_Box *stPos = nullptr, *stEnc = nullptr, *stMod = nullptr, *stCheck = nullptr;
   Fl_Group *status = nullptr;
@@ -51,11 +53,12 @@ public:
   std::vector<debug::Breakpoint> installedBreakpoints;
   bool debugActive() const;
 
-  struct Node { fs::path path; bool dir; bool loaded; };
+  struct Node { fs::path path; bool dir; bool loaded; bool listed = false; };
   std::map<const Fl_Tree_Item *, Node> nodes;
   std::map<fs::path, Fl_Tree_Item *> treeItems;
   std::unique_ptr<workspace_files::Monitor> treeMonitor;
   fs::path treeClipboard;
+  fs::path treeReveal;
   bool treeCut = false;
   struct TreeOperation {
     workspace_files::Action action;
@@ -78,6 +81,8 @@ public:
   Fl_Box * statusBox(int X, int W);
 
   void buildMenu();
+  void buildToolbar();
+  void updateToolbar();
 
   static void menuCb(Fl_Widget *, void *data);
 
@@ -144,6 +149,9 @@ public:
   void removeDoc(Doc &d);
 
   void closeDoc(int id);
+  void closeOtherDocs(int id);
+  void tabContext(Fl_Widget *page);
+  void reorderTabs(int from, int to);
 
   // Close only after every prompt succeeds; cancelling any one changes nothing
   bool closeAll();
@@ -207,6 +215,8 @@ public:
   void requestDirectory(Fl_Tree_Item *item);
   bool applyListing(const fs::path &directory, const workspace_files::Listing &listing);
   void loadTree();
+  void revealCurrentFile();
+  void advanceTreeReveal();
   void refreshTree(const fs::path &directory = {});
   void moveTreeItem(const fs::path &from, const fs::path &to);
   void updateTreePaths(Fl_Tree_Item *item, const fs::path &path);

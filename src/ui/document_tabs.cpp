@@ -1,9 +1,23 @@
 #include "document_tabs.hpp"
+#include "icons.hpp"
 
 #include <FL/Fl.H>
 #include <FL/fl_draw.H>
 
-int DocumentTabs::closeWidth() const { return labelsize() / 2 + 7; }
+int DocumentTabs::closeWidth() const { return 20; }
+
+void DocumentTabs::modified(Fl_Widget *page, bool value) {
+  if (value) dirty.insert(page);
+  else dirty.erase(page);
+}
+
+void DocumentTabs::on_remove(int index) {
+  auto *page = child(index);
+  dirty.erase(page);
+  if (pressed == page) pressed = nullptr;
+  if (hovered == page) hovered = nullptr;
+  Fl_Tabs::on_remove(index);
+}
 
 void DocumentTabs::draw_tab(int left, int next, int width, int height, Fl_Widget *page,
                            int flags, int side) {
@@ -16,17 +30,79 @@ void DocumentTabs::draw_tab(int left, int next, int width, int height, Fl_Widget
   const bool selected = page->visible();
   const int top = y() + (selected ? 0 : 2);
   const int labelHeight = height + Fl::box_dh(box()) - (top - y());
-  const auto surface = selected ? selection_color() : page->selection_color();
+  const auto surface = selected ? selection_color() : page == hovered ?
+      fl_color_average(selection_color(), page->color(), 0.4f) : page->color();
   const auto frame = page == push() && !selected ? fl_down(box()) : box();
   draw_box(frame, left, top, width, labelHeight + 10, surface);
-  page->draw_label(left, top, width - closeWidth(), labelHeight, tab_align());
+  page->draw_label(left + 3, top, width - closeWidth() - 3, labelHeight, tab_align());
 
-  const int size = labelsize() / 2;
+  const int center = left + width - closeWidth() / 2;
+  const int middle = top + labelHeight / 2;
   const auto ink = fl_contrast(FL_FOREGROUND_COLOR, surface);
-  fl_draw_symbol("@3+", left + width - size - 5, top + (labelHeight - size) / 2,
-                 size, size, active_r() ? ink : fl_inactive(ink));
+  if (dirty.contains(page) && !(hovered == page && overClose)) {
+    fl_color(ink);
+    fl_pie(center - 3, middle - 3, 6, 6, 0, 360);
+  } else if (auto *close = icon(Icon::Close, 12)) {
+    close->draw(center - 6, middle - 6);
+  }
   if (selected && Fl::focus() == this)
     draw_focus(frame, left, top, width, labelHeight, surface);
+}
+
+int DocumentTabs::handle(int event) {
+  const int X = Fl::event_x(), Y = Fl::event_y();
+  const auto tab = [&] {
+    return hit_tabs_area(X, Y) && !hit_overflow_menu(X, Y) ? which(X, Y) : nullptr;
+  };
+  if (event == FL_MOVE || event == FL_ENTER || event == FL_LEAVE) {
+    auto *page = event == FL_LEAVE ? nullptr : tab();
+    const bool close = page && hit_close(page, X, Y);
+    if (hovered != page || overClose != close) {
+      hovered = page;
+      overClose = close;
+      redraw_tabs();
+    }
+  }
+  if (event == FL_PUSH) {
+    pressed = tab();
+    dragging = false;
+    if (pressed && Fl::event_button() == FL_RIGHT_MOUSE) {
+      auto *page = pressed;
+      pressed = nullptr;
+      if (onContext) onContext(page);
+      return 1;
+    }
+    if (pressed && Fl::event_button() == FL_MIDDLE_MOUSE) return 1;
+    if (pressed && hit_close(pressed, X, Y)) pressed = nullptr;
+    pressX = X;
+  }
+  if (event == FL_DRAG && pressed && Fl::event_state(FL_BUTTON1) &&
+      (dragging || std::abs(X - pressX) >= 6)) {
+    dragging = true;
+    if (auto *over = tab(); over && pressed != over && onReorder)
+      onReorder(find(pressed), find(over));
+    redraw_tabs();
+    return 1;
+  }
+  if (event == FL_RELEASE) {
+    auto *page = pressed;
+    pressed = nullptr;
+    if (page && Fl::event_button() == FL_MIDDLE_MOUSE) {
+      if (page == tab()) page->do_callback(FL_REASON_CLOSED);
+      return 1;
+    }
+    if (dragging) {
+      dragging = false;
+      push(nullptr);
+      if (page && value(page)) do_callback(FL_REASON_SELECTED);
+      return 1;
+    }
+  }
+  if (event == FL_KEYBOARD && Fl::event_key() == FL_Menu && onContext && value()) {
+    onContext(value());
+    return 1;
+  }
+  return Fl_Tabs::handle(event);
 }
 
 int DocumentTabs::hit_close(Fl_Widget *page, int eventX, int eventY) {

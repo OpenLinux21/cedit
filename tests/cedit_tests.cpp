@@ -59,14 +59,14 @@ void write(const fs::path &path, const std::string &text) {
 
 void workspaceTest(const fs::path &root) {
   using namespace workspace_files;
-  require(validName(u8"单元.cpp") && !validName("../unit.cpp") && !validName(".") &&
+  require(validName("单元.cpp") && !validName("../unit.cpp") && !validName(".") &&
           !validName("a\\b") && !validName(""), "validate a single file name");
 #ifdef _WIN32
   require(!validName("COM1.txt") && !validName("name.") && !validName("NUL"),
           "reject Windows device names and trailing dots");
 #endif
-  const auto workspace = root / "workspace", source = workspace / fromU8(u8"源码");
-  const auto file = source / fromU8(u8"单元.cpp"), renamed = source / fromU8(u8"单元.CPP");
+  const auto workspace = root / "workspace", source = workspace / fromU8("源码");
+  const auto file = source / fromU8("单元.cpp"), renamed = source / fromU8("单元.CPP");
   require(!perform(Action::Directory, {}, workspace).error && !perform(Action::Directory, {}, source).error,
           "create workspace directories");
   require(!perform(Action::File, {}, file).error && fs::file_size(file) == 0, "create a UTF-8 file");
@@ -176,12 +176,12 @@ void settingsTest(const fs::path &root) {
           saved.runProfile == "second" && saved.runs.at("first").arguments.back().empty() &&
           saved.runs.at("second").environment.at("RUN_MODE") == "two", "independent project profiles round trip");
   require(std::string(setUiLocale(settings.locale)) == "en_US", "locale fallback");
-  require(std::string(setUiLocale("zh_CN")) == "zh_CN" && std::string(tr("Settings")) == u8"设置" &&
+  require(std::string(setUiLocale("zh_CN")) == "zh_CN" && std::string(tr("Settings")) == "设置" &&
           std::string(uiLocales().at(1).label) == "Chinese (Simplified)", "Chinese UI with English language name");
-  require(message("Ln {0}, Col {1}", {"1", "2"}) == u8"行 1，列 2", "translated message arguments");
+  require(message("Ln {0}, Col {1}", {"1", "2"}) == "行 1，列 2", "translated message arguments");
   for (const auto &spec : commandSpecs())
     if (spec.command == CMD_PREFERENCES)
-      require(commandLabel(spec) == u8"设置…", "localized command labels omit menu mnemonics");
+      require(commandLabel(spec) == "设置…", "localized command labels omit menu mnemonics");
   setUiLocale("en_US");
   require(message("{1} {0}", {"first", "second"}) == "second first", "message arguments");
   const auto fontList = parseFontList(R"(  'JetBrains Mono', "Name, With Comma", 'Family\'s Name', monospace  )");
@@ -265,7 +265,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
           "C and C++ source classification");
   if (!serverAvailable) environment("PATH", root / "nonexistent");
 
-  const auto file = root / fromU8(u8"代码 test.cpp"), database = root / "build";
+  const auto file = root / fromU8("代码 test.cpp"), database = root / "build";
   write(file, "int main() { return 0; }\n");
   write(root / "include" / "project.hpp", "constexpr int answer = 42;\n");
   const nlohmann::json command = {
@@ -276,7 +276,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
 
   AnalysisFixture fixture;
   fixture.analysis.workspace(root, database);
-  const std::string text = u8"#include \"project.hpp\"\n#ifndef CEDIT_TEST\n#error Wrong compilation database\n"
+  const std::string text = "#include \"project.hpp\"\n#ifndef CEDIT_TEST\n#error Wrong compilation database\n"
                             "#endif\nnamespace demo { int f() { /* 😀 */ return missing + answer; } }\n"
                             "#define LOCAL_LIMIT 5\n"
                             "struct Widget { int field; };\n"
@@ -291,7 +291,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
         const auto begin = text.find(word, offset);
         return begin != text.npos && result.styles.compare(begin, word.size(), std::string(word.size(), style)) == 0;
       };
-      require(hasStyle("namespace", Keyword) && hasStyle(u8"/* 😀 */", Comment),
+      require(hasStyle("namespace", Keyword) && hasStyle("/* 😀 */", Comment),
               "libclang C++ keyword and UTF-8 comment styles");
       require(hasStyle("demo", Namespace) && hasStyle("Widget", UserType) &&
               hasStyle("process", Function) && hasStyle("process", Function, text.find("int invoke")) &&

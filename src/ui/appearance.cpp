@@ -64,11 +64,18 @@ void App::applyAppearance() {
   menu->color(menuBg);
   menu->textcolor(fl_contrast(FL_FOREGROUND_COLOR, menuBg));
   menu->selection_color(selection);
+  toolbar->color(menuBg);
+  for (const auto &[command, button] : toolButtons) {
+    button->color(menuBg);
+    button->labelcolor(fl_contrast(FL_FOREGROUND_COLOR, menuBg));
+    button->selection_color(selection);
+  }
   body->tree->color(treeBg);
   body->treeTitle->color(treeBg);
   body->treeNew->color(treeBg);
   body->tree->selection_color(selection);
   const auto treeText = fl_contrast(FL_FOREGROUND_COLOR, treeBg);
+  static_cast<Tree *>(body->tree)->setArrowColor(treeText);
   body->treeTitle->labelcolor(treeText);
   body->treeNew->labelcolor(treeText);
   body->tree->item_labelfgcolor(treeText);

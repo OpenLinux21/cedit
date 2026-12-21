@@ -1,4 +1,6 @@
 #include "app.hpp"
+#include "document_tabs.hpp"
+#include "icons.hpp"
 
 #include <FL/Fl_Menu_Button.H>
 
@@ -26,11 +28,7 @@ int DiagnosticBrowser::handle(int event) {
     if (!appKey() && onContext) onContext(value(), false);
     return 1;
   }
-  const bool click = event == FL_RELEASE && Fl::event_button() == FL_LEFT_MOUSE &&
-                     Fl::event_is_click() && value() > 1 && pointerRow() == value();
-  const int handled = Problems::handle(event);
-  if (click) do_callback();
-  return handled;
+  return Problems::handle(event);
 }
 
 void App::checkTimer(void *p) { static_cast<App *>(p)->runCheck(); }
@@ -275,7 +273,8 @@ void App::updateLabels() {
     std::string label = d->name();
     if (count[label] > 1 && !d->path.empty())
       label += " (" + u8(d->path.parent_path().filename()) + ")";
-    if (d->modified) label += " *";
+    d->page->image(icon(fileIcon(d->path, d->language())));
+    static_cast<DocumentTabs *>(body->tabs)->modified(d->page, d->modified);
     d->page->copy_label(escLabel(label).c_str());
     d->page->copy_tooltip(d->path.empty() ? d->untitled.c_str() : u8(d->path).c_str());
     d->editor->tooltip(""); // the tooltip is meant for the tab only
@@ -290,6 +289,7 @@ void App::refreshAll() {
   body->layout();
   updateLabels();
   refreshProblems();
+  updateToolbar();
   win->redraw();
 }
 

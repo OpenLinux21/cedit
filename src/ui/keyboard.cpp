@@ -9,6 +9,14 @@
 bool App::commandAvailable(Cmd command) {
   if (treeCommand(command)) return fileTreeCommandAvailable(command);
   if (::terminalCommand(command)) return terminalCommandAvailable(command);
+  switch (command) {
+    case CMD_CANCEL_BUILD: return projectBusy || (debugActive() && debugStatus != debug::Status::Stopping);
+    case CMD_BUILD_PROFILE: case CMD_SELECT_BUILD_CONFIGURATION: case CMD_BUILD_TARGET:
+    case CMD_CONFIGURE_PROJECT: case CMD_BUILD: case CMD_RUN: case CMD_BUILD_RUN:
+    case CMD_CAPTURE_DATABASE: case CMD_DEBUG_START:
+      return !workspace.empty() && !treeOperation && !projectBusy && !debugActive();
+    default: break;
+  }
   if (treeOperation && (command == CMD_SAVE || command == CMD_SAVE_AS || command == CMD_SAVE_ALL ||
                         command == CMD_WORKSPACE || command == CMD_QUIT)) return false;
   if (Fl::focus() == body->tree && (command == CMD_CUT || command == CMD_COPY || command == CMD_PASTE))

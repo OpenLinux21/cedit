@@ -8,8 +8,11 @@
 #include <cstring>
 #include <cstdlib>
 
-std::string u8(const fs::path &p) { return p.u8string(); }
-fs::path fromU8(const std::string &s) { return fs::u8path(s); }
+std::string u8(const fs::path &p) {
+  const auto bytes = p.u8string();
+  return {bytes.begin(), bytes.end()};
+}
+fs::path fromU8(const std::string &s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 std::string lowerAscii(std::string s) {
   for (char &c : s)

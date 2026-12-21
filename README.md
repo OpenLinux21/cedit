@@ -6,7 +6,7 @@ and CRLF when editing existing files.
 
 ## Build and run
 
-Install CMake 3.20+, a C++17 toolchain, FLTK 1.4 development files, the
+Install CMake 3.20+, a C++20 toolchain, FLTK 1.4 development files with PNG support, the
 libclang headers and library (with Clang's CMake package), libuv,
 nlohmann-json, and libvterm 0.3+ (`pkg-config`) on Linux. Install `clangd` on
 `PATH` for live diagnostics. On Fedora the
@@ -26,6 +26,10 @@ accessible workspace or the current directory.
 Use `cmake --install build --prefix /path/to/prefix` to install, or
 `cpack --config build/CPackConfig.cmake -B build` to create a runtime archive.
 The archive uses the system's shared libraries.
+
+Interface icons: [FamFamFam Silk 1.3 by Mark James](http://www.famfamfam.com/lab/icons/silk/),
+[CC BY 2.5](https://creativecommons.org/licenses/by/2.5/). The unmodified PNGs
+in `src/ui/icons` come from [legacy-icons/famfamfam-silk at d6056f5](https://github.com/legacy-icons/famfamfam-silk/tree/d6056f5c28e46c28403888ab7c013aced3928ec8/src).
 
 ## Project builds and debugging
 

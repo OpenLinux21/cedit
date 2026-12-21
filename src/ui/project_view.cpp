@@ -188,7 +188,7 @@ void App::showTaskLog() {
     taskLog = new Problems(8, 30, 804, 150);
     taskLog->textfont(FL_COURIER);
     taskLog->format_char(0);
-    taskLog->when(FL_WHEN_RELEASE);
+    taskLog->when(FL_WHEN_NEVER);
     taskLog->callback([](Fl_Widget *, void *data) {
       auto &app = *static_cast<App *>(data);
       const auto line = app.taskLog->value();
@@ -235,6 +235,8 @@ void App::appendTaskOutput(const std::string &text, project::Location location) 
 
 void App::projectTimer(void *data) {
   auto &app = *static_cast<App *>(data);
+  const bool busy = app.projectBusy;
+  const auto debug = app.debugStatus;
   std::shared_ptr<const project::Launch> launch;
   for (const auto &event : app.projectJobs.take()) {
     switch (event.kind) {
@@ -278,6 +280,7 @@ void App::projectTimer(void *data) {
     app.debugger.start(*launch, app.breakpoints);
   }
   app.debugEvents();
+  if (busy != app.projectBusy || debug != app.debugStatus) app.updateToolbar();
   Fl::repeat_timeout(0.06, projectTimer, data);
 }
 
@@ -304,6 +307,18 @@ void App::projectCommand(Cmd command) {
     return;
   }
   if (command == CMD_BUILD_PROFILE) return editBuildProfile(*this);
+  if (command == CMD_SELECT_BUILD_CONFIGURATION) {
+    auto &preferences = profiles(*this);
+    const auto selected = pick(tr("Select Build Configuration"), {{1, "Debug", {}}, {2, "Release", {}}});
+    if (selected) {
+      const std::string configuration = *selected == 1 ? "Debug" : "Release";
+      if (configuration != preferences.configuration) {
+        preferences.configuration = configuration;
+        inspectProject(true);
+      }
+    }
+    return;
+  }
   if (command == CMD_RUN_PROFILE) return editRunProfile(*this);
   if (command == CMD_BUILD_TARGET || command == CMD_PROJECT_INFO) {
     const auto model = projectModel;

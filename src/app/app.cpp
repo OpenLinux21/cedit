@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "document_tabs.hpp"
+#include "icons.hpp"
 
 void App::build() {
   activeLocale = setUiLocale(settings.locale);
@@ -13,13 +14,16 @@ void App::build() {
   applyFontPreferences();
   bindings.load(settings.shortcuts);
   win = new MainWindow(1200, 800, tr("cedit"));
-  menu = new Fl_Menu_Bar(0, 0, 1200, MENU_H);
+  menu = new MainMenu(0, 0, 1200, MENU_H);
   buildMenu();
+  buildToolbar();
 
-  body = new Body(0, MENU_H + PAD, 1200, 800 - MENU_H - STATUS_H - PAD);
+  constexpr int bodyY = MENU_H + TOOLBAR_H + PAD;
+  body = new Body(0, bodyY, 1200, 800 - bodyY - STATUS_H);
   body->treeTitle = new Fl_Box(FL_THIN_UP_BOX, 0, 0, 10, 10, tr("File Tree"));
   body->treeTitle->align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
-  body->treeNew = new Fl_Button(0, 0, 10, 10, "+");
+  body->treeNew = new Fl_Button(0, 0, 10, 10);
+  body->treeNew->image(icon(Icon::New));
   body->treeNew->box(FL_THIN_UP_BOX);
   body->treeNew->tooltip(tr("New workspace file or directory"));
   body->treeNew->callback([](Fl_Widget *, void *p) {
@@ -29,6 +33,10 @@ void App::build() {
   body->tree = new Tree(0, 0, 10, 10);
   body->vsplit = new Splitter(true);
   body->tabs = new DocumentTabs(0, 0, 100, 100);
+  auto *tabs = static_cast<DocumentTabs *>(body->tabs);
+  tabs->tab_align(FL_ALIGN_CENTER | FL_ALIGN_CLIP | FL_ALIGN_IMAGE_NEXT_TO_TEXT);
+  tabs->onContext = [this](Fl_Widget *page) { tabContext(page); };
+  tabs->onReorder = [this](int from, int to) { reorderTabs(from, to); };
   body->tabs->end();
   body->welcome = new Fl_Box(FL_DOWN_BOX, 0, 0, 10, 10,
                              tr("Open a file from the workspace tree or the File menu."));
@@ -47,6 +55,11 @@ void App::build() {
   body->problemsButton = new Fl_Button(PAD, 800 - STATUS_H, 96, STATUS_H - 2, tr("Problems"));
   body->buildButton = new Fl_Button(PAD + 98, 800 - STATUS_H, 78, STATUS_H - 2, tr("Build"));
   body->terminalButton = new Fl_Button(PAD + 178, 800 - STATUS_H, 96, STATUS_H - 2, tr("Terminal"));
+  for (const auto &[button, id] : {std::pair{body->problemsButton, Icon::Problems},
+                                  {body->buildButton, Icon::Build}, {body->terminalButton, Icon::Terminal}}) {
+    button->image(icon(id, 14));
+    button->align(FL_ALIGN_INSIDE | FL_ALIGN_CENTER | FL_ALIGN_IMAGE_NEXT_TO_TEXT);
+  }
   body->problemsButton->callback(menuCb, reinterpret_cast<void *>(static_cast<intptr_t>(CMD_PANEL)));
   body->buildButton->callback(menuCb, reinterpret_cast<void *>(static_cast<intptr_t>(CMD_BUILD_LOG)));
   body->terminalButton->callback(menuCb, reinterpret_cast<void *>(static_cast<intptr_t>(CMD_TERMINAL)));
@@ -68,6 +81,11 @@ void App::build() {
   tree->selectmode(FL_TREE_SELECT_SINGLE);
   tree->item_reselect_mode(FL_TREE_SELECTABLE_ALWAYS);
   tree->sortorder(FL_TREE_SORT_NONE);
+  tree->connectorstyle(FL_TREE_CONNECTOR_NONE);
+  tree->marginleft(8);
+  tree->linespacing(3);
+  tree->usericonmarginleft(4);
+  tree->labelmarginleft(5);
   tree->box(FL_DOWN_BOX);
   tree->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->treeEvent(); }, this);
   tree->onEnter = [this](Fl_Tree_Item *it) { activate(it, true); };
@@ -115,6 +133,7 @@ Fl_Box * App::statusBox(int X, int W) {
 }
 
 void App::buildMenu() {
+  menu->clearIcons();
   menu->clear();
   for (const auto &spec : commandSpecs()) {
     if (!spec.showInMenu) continue;
@@ -126,7 +145,9 @@ void App::buildMenu() {
     menu->add(tr(spec.menuPath), bindings.shortcut(spec.command), menuCb,
               reinterpret_cast<void *>(static_cast<intptr_t>(spec.command)), flags);
   }
+  menu->addIcons();
   menu->redraw();
+  if (body) updateToolbar();
 }
 
 void App::setToggle(Cmd c, bool on) {
@@ -203,7 +224,10 @@ void App::command(Cmd c, std::string problemText) {
     case CMD_KEYS: commandPalette(CommandList::Shortcuts); break;
     case CMD_ABOUT:
       fl_message_title(tr("About"));
-      fl_message("%s", tr("cedit: a lightweight C/C++ IDE\nFLTK, libclang and clangd"));
+      fl_message("%s\n\n%s\n%s",
+                 tr("cedit: a lightweight C/C++ IDE\nFLTK, libclang and clangd"),
+                 "FamFamFam Silk 1.3 — Mark James (CC BY 2.5)",
+                 "http://www.famfamfam.com/lab/icons/silk/");
       break;
     case CMD_PALETTE: commandPalette(); break;
     case CMD_QUICK_OPEN: quickOpen(); break;
@@ -226,7 +250,7 @@ void App::command(Cmd c, std::string problemText) {
     case CMD_LANGUAGE: showPreferences(PreferencesPage::Language); break;
     case CMD_REBIND: commandPalette(CommandList::Rebind); break;
     case CMD_PREFERENCES: showPreferences(); break;
-    case CMD_BUILD_PROFILE: case CMD_BUILD_TARGET: case CMD_PROJECT_INFO:
+    case CMD_BUILD_PROFILE: case CMD_SELECT_BUILD_CONFIGURATION: case CMD_BUILD_TARGET: case CMD_PROJECT_INFO:
     case CMD_CONFIGURE_PROJECT: case CMD_BUILD: case CMD_CAPTURE_DATABASE:
     case CMD_BUILD_LOG: case CMD_CANCEL_BUILD: case CMD_RUN_PROFILE:
     case CMD_RUN: case CMD_BUILD_RUN: case CMD_DEBUG_START:
@@ -240,6 +264,7 @@ void App::command(Cmd c, std::string problemText) {
     default: break; // file tree commands are dispatched above
   }
   updateStatus();
+  updateToolbar();
 }
 
 App *App::instance = nullptr;

@@ -1,4 +1,42 @@
 #include "app.hpp"
+#include "icons.hpp"
+
+void Tree::setArrowColor(Fl_Color color) {
+  const auto arrow = [color](bool down) {
+    constexpr int size = 10;
+    auto *pixels = new unsigned char[size * size * 4]{};
+    unsigned char red, green, blue;
+    Fl::get_color(color, red, green, blue);
+    for (int i = 0; i < 7; ++i) {
+      for (int thickness = 0; thickness < 2; ++thickness) {
+        const int a = 1 + i;
+        const int b = 2 + std::min(i, 6 - i) + thickness;
+        auto *pixel = pixels + 4 * (down ? b * size + a : a * size + b);
+        pixel[0] = red;
+        pixel[1] = green;
+        pixel[2] = blue;
+        pixel[3] = 255;
+      }
+    }
+    auto image = std::make_unique<Fl_RGB_Image>(pixels, size, size, 4);
+    image->alloc_array = 1;
+    return image;
+  };
+  auto right = arrow(false);
+  auto down = arrow(true);
+  openicon(right.get());
+  closeicon(down.get());
+  expandArrow = std::move(right);
+  collapseArrow = std::move(down);
+}
+
+void Tree::hover(Fl_Tree_Item *item) {
+  if (hovered == item) return;
+  if (hovered) hovered->labelbgcolor(0xffffffff);
+  hovered = item;
+  if (hovered) hovered->labelbgcolor(fl_color_average(selection_color(), color(), 0.26f));
+  redraw();
+}
 
 void App::forgetChildren(Fl_Tree_Item *it) {
   for (int i = 0; i < it->children(); ++i) {
@@ -14,6 +52,7 @@ void App::forgetChildren(Fl_Tree_Item *it) {
 
 void App::removeTreeItem(Fl_Tree_Item *item) {
   auto *tree = body->tree;
+  static_cast<Tree *>(tree)->hover(nullptr);
   for (auto *ancestor = tree->get_item_focus(); ancestor; ancestor = ancestor->parent()) {
     if (ancestor != item) continue;
     tree->set_item_focus(item->parent());
@@ -40,6 +79,7 @@ bool App::applyListing(const fs::path &directory, const workspace_files::Listing
   const auto found = treeItems.find(directory);
   if (found == treeItems.end()) return false;
   auto *parent = found->second;
+  nodes.at(parent).listed = true;
   auto *tree = body->tree;
   if (listing.error && listing.error != std::errc::no_such_file_or_directory &&
       listing.error != std::errc::not_a_directory) {
@@ -89,6 +129,7 @@ bool App::applyListing(const fs::path &directory, const workspace_files::Listing
     if (existing == treeItems.end()) {
       const auto end = parent->children();
       child = tree->insert(parent, entry.name.c_str(), end);
+      child->usericon(icon(entry.directory ? Icon::Folder : fileIcon(entry.path, sourceLanguage(entry.path))));
       nodes.emplace(child, Node{entry.path, entry.directory, false});
       treeItems.emplace(entry.path, child);
       if (entry.directory) {
@@ -114,6 +155,7 @@ bool App::applyListing(const fs::path &directory, const workspace_files::Listing
 
 void App::loadTree() {
   auto *tree = body->tree;
+  static_cast<Tree *>(tree)->hover(nullptr);
   tree->clear();
   nodes.clear();
   treeItems.clear();
@@ -126,12 +168,46 @@ void App::loadTree() {
   tree->remove(tree->add("…"));
   tree->root_label(name.c_str());
   auto *root = tree->root();
+  root->usericon(icon(Icon::Folder));
   nodes[root] = {workspace, true, false};
   treeItems[workspace] = root;
   tree->set_item_focus(nullptr);
   tree->vposition(0);
   tree->hposition(0);
   requestDirectory(root);
+  revealCurrentFile();
+}
+
+void App::revealCurrentFile() {
+  const auto *doc = current();
+  const auto relative = doc ? workspace_files::relativeTo(doc->path, workspace) : fs::path{};
+  treeReveal = relative.empty() ? fs::path{} : doc->path;
+  advanceTreeReveal();
+}
+
+void App::advanceTreeReveal() {
+  if (treeReveal.empty() || !treeMonitor) return;
+  auto *tree = body->tree;
+  auto path = workspace;
+  auto *parent = tree->root();
+  for (const auto &part : treeReveal.lexically_relative(workspace)) {
+    if (!nodes.at(parent).dir) break;
+    tree->open(parent, 0);
+    if (!nodes.at(parent).loaded) requestDirectory(parent);
+    if (!nodes.at(parent).listed) return;
+    path /= part;
+    const auto item = treeItems.find(path);
+    if (item == treeItems.end()) break;
+    parent = item->second;
+  }
+  if (path == treeReveal && nodes.at(parent).path == treeReveal) {
+    tree->select_only(parent, 0);
+    tree->set_item_focus(parent);
+    tree->calc_tree();
+    if (!tree->displayed(parent)) tree->show_item_middle(parent);
+    tree->redraw();
+  }
+  treeReveal.clear();
 }
 
 void App::refreshTree(const fs::path &directory) {
@@ -150,6 +226,7 @@ void App::updateTreePaths(Fl_Tree_Item *item, const fs::path &path) {
   treeItems.erase(node.path);
   if (node.loaded) treeMonitor->forget(node.path);
   node.path = path;
+  if (!node.dir) item->usericon(icon(fileIcon(path, sourceLanguage(path))));
   treeItems[path] = item;
   if (node.loaded) requestDirectory(item);
   for (int i = 0; i < item->children(); ++i) {
@@ -199,14 +276,16 @@ void App::treeTimer(void *data) {
   bool changed = false;
   // Process parents first; removing a branch invalidates any queued child listing.
   for (const auto &[path, listing] : changes) changed = app.applyListing(path, listing) || changed;
-  if (!changed) return;
-  tree->recalc_tree();
-  const auto item = app.treeItems.find(anchor);
-  if (item != app.treeItems.end()) {
-    tree->calc_tree();
-    tree->show_item(item->second, anchorOffset);
+  if (changed) {
+    tree->recalc_tree();
+    const auto item = app.treeItems.find(anchor);
+    if (item != app.treeItems.end()) {
+      tree->calc_tree();
+      tree->show_item(item->second, anchorOffset);
+    }
+    tree->redraw();
   }
-  tree->redraw();
+  app.advanceTreeReveal();
 }
 
 void App::activate(Fl_Tree_Item *item, bool toggleDir) {
@@ -232,6 +311,7 @@ void App::treeEvent() {
     }
     case FL_TREE_REASON_SELECTED:
     case FL_TREE_REASON_RESELECTED:
+      treeReveal.clear();
       if (Fl::event() == FL_PUSH && Fl::event_button() == FL_LEFT_MOUSE && Fl::event_clicks())
         activate(item, true);
       break;
@@ -256,6 +336,7 @@ bool App::setWorkspace(const fs::path &p) {
   configureAnalysis(workspace == settings.workspace ? settings.compilationDirectory : fs::path{});
   loadTree();
   updateStatus();
+  updateToolbar();
   return true;
 }
 

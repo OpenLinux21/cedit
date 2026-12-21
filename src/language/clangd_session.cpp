@@ -18,7 +18,8 @@ constexpr size_t maxMessageSize = 16 * 1024 * 1024;
 constexpr int initializationId = 1, shutdownId = 2;
 
 std::string fileUri(const fs::path &path) {
-  const auto name = path.generic_u8string();
+  const auto bytes = path.generic_u8string();
+  const std::string name(bytes.begin(), bytes.end());
   std::string uri = name.rfind("//", 0) == 0 ? "file:" :
                     !name.empty() && name.front() == '/' ? "file://" : "file:///";
   constexpr char hex[] = "0123456789ABCDEF";

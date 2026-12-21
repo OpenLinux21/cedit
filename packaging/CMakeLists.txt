@@ -1,5 +1,7 @@
 include(GNUInstallDirs)
 install(TARGETS cedit RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES "${PROJECT_SOURCE_DIR}/src/ui/icons/LICENSE.md"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/cedit" RENAME famfamfam-silk.md)
 
 if(WIN32)
     set(CPACK_GENERATOR ZIP)

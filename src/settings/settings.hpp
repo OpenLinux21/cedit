@@ -24,7 +24,7 @@ struct Settings {
   terminal::TerminalSettings terminal;
 
   int width = 1200, height = 800, treeWidth = 240, panelHeight = 160;
-  bool panelCollapsed = false;
+  bool panelCollapsed = true;
   fs::path workspace, compilationDirectory;
   std::vector<fs::path> recentFiles;
   std::map<std::string, ProjectSettings> projects;
