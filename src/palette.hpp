@@ -17,22 +17,23 @@ struct ColorSpec {
   std::uint32_t rgb;
 };
 
+// Classic Light
 inline constexpr std::array<ColorSpec, STYLE_BASE> syntaxColors{{
-    {"text", "Plain text", 0x303844},
-    {"keyword", "Keywords", 0x383D96},
-    {"builtinType", "Built-in types", 0x17616D},
-    {"string", "Strings and headers", 0x276339},
-    {"character", "Character literals", 0x8B4628},
-    {"number", "Numbers", 0x893C7C},
-    {"preprocessor", "Preprocessor directives", 0x855313},
-    {"comment", "Comments", 0x586752},
-    {"function", "Functions and methods", 0x214D83},
-    {"type", "User-defined types", 0x006B63},
-    {"namespace", "Namespaces", 0x7C4B71},
-    {"member", "Fields", 0x7C471F},
-    {"enumConstant", "Enum constants", 0x9B3C53},
-    {"macro", "Macros", 0x7A4A14},
-    {"punctuation", "Operators and punctuation", 0x616574},
+    {"text", "Plain text", 0x202020},
+    {"keyword", "Keywords", 0x0000D0},
+    {"builtinType", "Built-in types", 0x008080},
+    {"string", "Strings and headers", 0xA31515},
+    {"character", "Character literals", 0x9C3F18},
+    {"number", "Numbers", 0x098658},
+    {"preprocessor", "Preprocessor directives", 0x800080},
+    {"comment", "Comments", 0x008000},
+    {"function", "Functions and methods", 0x795E26},
+    {"type", "User-defined types", 0x008080},
+    {"namespace", "Namespaces", 0x533E7C},
+    {"member", "Fields", 0x365A7C},
+    {"enumConstant", "Enum constants", 0x6A4D9B},
+    {"macro", "Macros", 0x6F2493},
+    {"punctuation", "Operators and punctuation", 0x494949},
 }};
 
 enum UiColor {
@@ -42,7 +43,7 @@ enum UiColor {
 
 inline constexpr std::array<ColorSpec, UiColorCount> interfaceColors{{
     {"window", "Window and splitters", 0xE2E5EA},
-    {"editor", "Editor", 0xF5F4F0},
+    {"editor", "Editor", 0xFAFAFA},
     {"gutter", "Line numbers", 0xE9E9E5},
     {"tree", "File tree", 0xE9EDF1},
     {"tabs", "Inactive tabs", 0xE1E5EE},
