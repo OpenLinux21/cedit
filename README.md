@@ -7,10 +7,11 @@ and CRLF when editing existing files.
 ## Build and run
 
 Install CMake 3.20+, a C++17 toolchain, FLTK 1.4 development files, the
-libclang headers and library (with Clang's CMake package), libuv, and
-nlohmann-json. Install `clangd` on `PATH` for live diagnostics. On Fedora the
+libclang headers and library (with Clang's CMake package), libuv,
+nlohmann-json, and libvterm 0.3+ (`pkg-config`) on Linux. Install `clangd` on
+`PATH` for live diagnostics. On Fedora the
 development packages include `fltk-devel`, `fltk-fluid`, `clang-devel`,
-`libuv-devel`, and `json-devel`; clangd is in `clang-tools-extra`.
+`libuv-devel`, `json-devel`, and `libvterm-devel`; clangd is in `clang-tools-extra`.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -67,6 +68,7 @@ build variables independently of **Run Profiles**.
 | Check syntax now | `F7` |
 | Next / previous diagnostic | `F8` / `Shift+F8` |
 | Show / hide problems | `Ctrl+J` |
+| Show / hide terminal | `Ctrl+Backtick` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Close tab | `Ctrl+W` |
 | Build / build and run | `F9` / `Ctrl+F9` |
@@ -80,6 +82,30 @@ close the picker. In the file tree, `Enter` also expands or collapses a director
 Use **Change Shortcut** to set a binding such as `Ctrl+K` or `F9`; `None` clears
 it, and an empty entry restores the default. Layout, font, and language
 commands are also available from the command palette.
+
+## Integrated terminal (Linux)
+
+Use **Terminal** in the bottom toolbar or press Ctrl+backtick. The first open
+starts a shell in the project root (or HOME when there is no project). Use
+**Open Terminal Here** from the file tree for another directory, or **+** and
+**Choose Shell** for additional sessions. Drag the divider to resize the pane.
+Hiding it or switching to Problems or Build leaves the session running; closing
+its tab ends the session. A restarted IDE starts with no terminal sessions.
+
+Use **Ctrl+Shift+Page Up/Down** to switch terminal tabs. With the terminal
+focused, Ctrl+C and other control keys go to the running
+program. Use **Ctrl+Shift+C/V** to copy/paste, **Ctrl+Shift+F** to search earlier
+output, **Shift+Page Up/Down** to scroll, and **Ctrl+mouse wheel** or
+**Ctrl+plus/minus/0** to zoom. Hold Shift to select text when a program has
+enabled mouse reporting. OSC 8 HTTP(S) links open only on Ctrl+click or from the
+context menu. Link annotations on the live screen are discarded when the grid
+reflows; OSC 52 clipboard access is disabled.
+
+**Edit → Settings → Terminal** controls fonts, theme, colors, cursor, scrollback
+and shell startup. Apply appearance changes to open tabs; shell arguments and
+environment overrides take effect on new or restarted sessions. Jobs remaining
+in the terminal's Linux session are stopped on close; programs that deliberately
+detach into a different session are outside that cleanup.
 
 ## Analysis and settings
 

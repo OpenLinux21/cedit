@@ -60,8 +60,12 @@ struct FontDialog {
   Fl_Font chosen;
   bool accepted = false;
 
-  FontDialog(Fl_Font current, int currentSize) : chosen(current) {
+  FontDialog(Fl_Font current, int currentSize, bool onlyMonospace = false) : chosen(current) {
     win.end();
+    if (onlyMonospace) {
+      mono.value(1);
+      mono.deactivate();
+    }
     size.range(8, 48);
     size.step(1);
     size.value(currentSize);

@@ -3,6 +3,7 @@
 #include "file_io.hpp"
 #include "palette.hpp"
 #include "project.hpp"
+#include "terminal_settings.hpp"
 
 #include <map>
 #include <vector>
@@ -20,6 +21,7 @@ struct Settings {
   bool wrap = true;
   std::map<std::string, std::string> shortcuts;
   ColorOverrides interfaceOverrides, syntaxOverrides;
+  terminal::TerminalSettings terminal;
 
   int width = 1200, height = 800, treeWidth = 240, panelHeight = 160;
   bool panelCollapsed = false;

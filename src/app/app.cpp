@@ -38,14 +38,22 @@ void App::build() {
   body->treeW = settings.treeWidth;
   body->panelH = settings.panelHeight;
   body->collapsed = settings.panelCollapsed;
+  body->bottom = settings.panelCollapsed ? BottomPane::None : BottomPane::Problems;
   body->end();
 
   status = new Fl_Group(0, 800 - STATUS_H, 1200, STATUS_H);
   status->box(FL_FLAT_BOX);
-  stPos = statusBox(PAD, 150);
-  stEnc = statusBox(PAD + 150, 150);
-  stMod = statusBox(PAD + 300, 90);
-  stCheck = statusBox(PAD + 390, 1200 - 2 * PAD - 390);
+  body->problemsButton = new Fl_Button(PAD, 800 - STATUS_H, 96, STATUS_H - 2, tr("Problems"));
+  body->buildButton = new Fl_Button(PAD + 98, 800 - STATUS_H, 78, STATUS_H - 2, tr("Build"));
+  body->terminalButton = new Fl_Button(PAD + 178, 800 - STATUS_H, 96, STATUS_H - 2, tr("Terminal"));
+  body->problemsButton->callback(menuCb, reinterpret_cast<void *>(static_cast<intptr_t>(CMD_PANEL)));
+  body->buildButton->callback(menuCb, reinterpret_cast<void *>(static_cast<intptr_t>(CMD_BUILD_LOG)));
+  body->terminalButton->callback(menuCb, reinterpret_cast<void *>(static_cast<intptr_t>(CMD_TERMINAL)));
+  constexpr int toolsWidth = 278;
+  stCheck = statusBox(PAD + toolsWidth, 1200 - 2 * PAD - 390 - toolsWidth);
+  stPos = statusBox(1200 - PAD - 390, 150);
+  stEnc = statusBox(1200 - PAD - 240, 150);
+  stMod = statusBox(1200 - PAD - 90, 90);
   status->resizable(stCheck);
   status->end();
   win->end();
@@ -72,7 +80,10 @@ void App::build() {
     body->layout();
   };
   body->hsplit->onDrag = [this](int ey) {
-    body->panelH = std::max(90, std::min(body->y() + body->h() - ey, body->h() - 180));
+    const auto height = body->y() + body->h() - PAD - ey;
+    if (body->bottom == BottomPane::Terminal) body->terminalH = std::max(120, height);
+    else if (body->bottom == BottomPane::Build) body->buildH = std::max(110, height);
+    else body->panelH = std::max(90, height);
     body->layout();
   };
   body->header->box(FL_THIN_UP_BOX);
@@ -106,8 +117,10 @@ void App::buildMenu() {
   for (const auto &spec : commandSpecs()) {
     if (!spec.showInMenu) continue;
     int flags = spec.flags;
-    if (spec.command == CMD_PANEL && !(body ? body->collapsed : settings.panelCollapsed))
+    if (spec.command == CMD_PANEL && (body ? body->bottom == BottomPane::Problems : !settings.panelCollapsed))
       flags |= FL_MENU_VALUE;
+    if (spec.command == CMD_TERMINAL && body && body->bottom == BottomPane::Terminal &&
+        !body->terminalCollapsed) flags |= FL_MENU_VALUE;
     menu->add(tr(spec.menuPath), bindings.shortcut(spec.command), menuCb,
               reinterpret_cast<void *>(static_cast<intptr_t>(spec.command)), flags);
   }
@@ -129,6 +142,10 @@ void App::command(Cmd c) {
   if (!commandAvailable(c)) return;
   if (treeCommand(c)) {
     fileTreeCommand(c);
+    return;
+  }
+  if (::terminalCommand(c)) {
+    terminalCommand(c);
     return;
   }
   Doc *d = current();
@@ -172,7 +189,7 @@ void App::command(Cmd c) {
     case CMD_ZOOM_OUT: setFontSize(fontSize - 1); break;
     case CMD_ZOOM_RESET: setFontSize(DEFAULT_FONT_SIZE); break;
     case CMD_CHECK:
-      if (body->collapsed) togglePanel();
+      if (body->bottom != BottomPane::Problems) togglePanel();
       runCheck();
       break;
     case CMD_FONT: showPreferences(PreferencesPage::EditorFont); break;
@@ -193,7 +210,7 @@ void App::command(Cmd c) {
       body->layout();
       break;
     case CMD_SMALLER_PANEL: case CMD_LARGER_PANEL:
-      if (body->collapsed) togglePanel();
+      if (body->bottom != BottomPane::Problems) togglePanel();
       body->panelH = std::clamp(body->problems->h() + HEADER_H +
                                (c == CMD_LARGER_PANEL ? 20 : -20), 90, body->h() - 180);
       body->layout();
@@ -246,6 +263,7 @@ bool appKey() {
     return true;
   }
   for (const auto &spec : commandSpecs()) {
+    if (spec.terminalOnly) continue;
     if (treeCommand(spec.command) && Fl::focus() != app->body->tree) continue;
     const auto key = app->bindings.shortcut(spec.command);
     if (!key || !Fl::test_shortcut(key)) continue;

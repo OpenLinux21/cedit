@@ -140,6 +140,12 @@ void settingsTest(const fs::path &root) {
   settings.workspace = root;
   settings.recentFiles = {root / "file.cpp"};
   settings.shortcuts = {{"file.quickOpen", "Ctrl+K"}, {"file.open", "Ctrl+S"}};
+  settings.terminal.font = "DejaVu Sans Mono";
+  settings.terminal.theme = terminal::TerminalSettings::Dark;
+  settings.terminal.foreground = 0;
+  settings.terminal.palette[5] = 0xDCE7EC;
+  settings.terminal.arguments = {"-l"};
+  settings.terminal.environment = {{"TEST_TERMINAL", "1"}};
   settings.interfaceOverrides["editor"] = 0xDCE7EC;
   settings.syntaxOverrides["function"] = 0x000000;
   auto &profiles = settings.projects[u8(root)];
@@ -158,6 +164,11 @@ void settingsTest(const fs::path &root) {
           settings.workspace == root && settings.recentFiles.size() == 1, "configuration round trip");
   require(settings.font == "JetBrains Mono" && settings.uiFont == "'Noto Sans', sans-serif",
           "legacy code font and UI font list round trip");
+  require(settings.terminal.font == "DejaVu Sans Mono" &&
+          settings.terminal.theme == terminal::TerminalSettings::Dark &&
+          settings.terminal.foreground == 0 && settings.terminal.palette[5] == 0xDCE7EC &&
+          settings.terminal.arguments == std::vector<std::string>{"-l"} &&
+          settings.terminal.environment.at("TEST_TERMINAL") == "1", "terminal preferences round trip");
   require(settings.interfaceOverrides.at("editor") == 0xDCE7EC &&
           settings.syntaxOverrides.at("function") == 0, "palette override round trip, including black");
   const auto &saved = settings.projects.at(u8(root));

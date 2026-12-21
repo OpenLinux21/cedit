@@ -297,7 +297,6 @@ void App::quit() {
   saveSettings();
   analysis.stop();
   findWin->hide();
-  if (taskWindow) taskWindow->hide();
   win->hide();
 }
 

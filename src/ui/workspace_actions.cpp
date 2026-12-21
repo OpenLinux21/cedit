@@ -47,6 +47,7 @@ bool App::fileTreeCommandAvailable(Cmd command) {
     case CMD_TREE_RENAME: case CMD_TREE_DELETE: case CMD_TREE_COPY: case CMD_TREE_CUT:
       return !path.empty() && path != workspace;
     case CMD_TREE_PASTE: return !treeClipboard.empty();
+    case CMD_TREE_TERMINAL: return !path.empty();
     default: return true;
   }
 }
@@ -88,7 +89,8 @@ void App::treeMenu(Fl_Tree_Item *item, bool pointer, bool newOnly) {
     if (item && item != tree->root()) {
       for (Cmd command : {CMD_TREE_RENAME, CMD_TREE_DELETE, CMD_TREE_CUT, CMD_TREE_COPY}) add(command);
     }
-    for (Cmd command : {CMD_TREE_PASTE, CMD_TREE_ABSOLUTE, CMD_TREE_RELATIVE, CMD_TREE_REVEAL}) add(command);
+    for (Cmd command : {CMD_TREE_PASTE, CMD_TREE_ABSOLUTE, CMD_TREE_RELATIVE, CMD_TREE_REVEAL,
+                        CMD_TREE_TERMINAL}) add(command);
   }
   int x = tree->x() + 8, y = tree->y() + 8;
   if (newOnly) {
@@ -116,6 +118,10 @@ void App::fileTreeCommand(Cmd command) {
   const auto node = nodes.find(selected);
   const auto path = node == nodes.end() ? workspace : node->second.path;
   const auto directory = node == nodes.end() || node->second.dir ? path : path.parent_path();
+  if (command == CMD_TREE_TERMINAL) {
+    openTerminal(directory);
+    return;
+  }
   if (command == CMD_TREE_COPY || command == CMD_TREE_CUT) {
     treeClipboard = path;
     treeCut = command == CMD_TREE_CUT;

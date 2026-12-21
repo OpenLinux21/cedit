@@ -82,6 +82,17 @@ void App::applyAppearance() {
   body->problems->color(problemsBg);
   body->problems->textcolor(fl_contrast(FL_FOREGROUND_COLOR, problemsBg));
   body->problems->selection_color(selection);
+  for (auto *button : {body->problemsButton, body->buildButton, body->terminalButton}) {
+    button->color(statusBg);
+    button->labelcolor(fl_contrast(FL_FOREGROUND_COLOR, statusBg));
+    button->selection_color(selection);
+  }
+  if (taskLog) {
+    taskLog->color(problemsBg);
+    taskLog->textcolor(fl_contrast(FL_FOREGROUND_COLOR, problemsBg));
+    taskLog->selection_color(selection);
+  }
+  applyTerminalPreferences();
   status->color(statusBg);
   for (auto *label : {stPos, stEnc, stMod, stCheck}) {
     label->color(statusBg);

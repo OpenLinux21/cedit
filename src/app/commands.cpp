@@ -36,6 +36,7 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_PREFERENCES, "app.preferences", "&Edit/&Settings...", FL_CTRL | ','},
     {CMD_WRAP, "view.wrap", "&View/&Word Wrap", 0, 0, false, false},
     {CMD_PANEL, "view.problems", "&View/&Problems Panel", FL_CTRL | 'j', FL_MENU_TOGGLE},
+    {CMD_TERMINAL, "terminal.toggle", "&View/&Terminal", FL_CTRL | '`', FL_MENU_TOGGLE},
     {CMD_FOCUS, "view.nextPane", "&View/Focus &Next Pane", FL_F + 6},
     {CMD_FOCUS_BACK, "view.previousPane", "&View/Focus P&revious Pane", FL_SHIFT | (FL_F + 6)},
     {CMD_SMALLER_TREE, "view.narrowTree", "&View/Layout/Narrow File Tree", 0},
@@ -92,7 +93,25 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_TREE_PASTE, "tree.paste", "File Tree/Paste", 0, 0, false, false},
     {CMD_TREE_ABSOLUTE, "tree.copyAbsolutePath", "File Tree/Copy Absolute Path", 0, 0, false, false},
     {CMD_TREE_RELATIVE, "tree.copyRelativePath", "File Tree/Copy Relative Path", 0, 0, false, false},
-    {CMD_TREE_REVEAL, "tree.reveal", "File Tree/Show in File Manager", 0, 0, false, false}
+    {CMD_TREE_REVEAL, "tree.reveal", "File Tree/Show in File Manager", 0, 0, false, false},
+    {CMD_TREE_TERMINAL, "tree.terminal", "File Tree/Open Terminal Here", 0, 0, false, false},
+    {CMD_TERMINAL_NEW, "terminal.new", "&Terminal/New Terminal", 0},
+    {CMD_TERMINAL_SHELL, "terminal.shell", "&Terminal/Choose Shell", 0},
+    {CMD_TERMINAL_RENAME, "terminal.rename", "&Terminal/Rename Terminal", 0},
+    {CMD_TERMINAL_RESTART, "terminal.restart", "&Terminal/Restart Terminal", 0},
+    {CMD_TERMINAL_CLOSE, "terminal.close", "&Terminal/Close Terminal", 0},
+    {CMD_TERMINAL_CLEAR, "terminal.clear", "&Terminal/Clear Terminal", 0},
+    {CMD_TERMINAL_COLLAPSE, "terminal.collapse", "&Terminal/Collapse Terminal", 0},
+    {CMD_TERMINAL_MAXIMIZE, "terminal.maximize", "&Terminal/Toggle Terminal Maximized", 0},
+    {CMD_TERMINAL_HIDE, "terminal.hide", "&Terminal/Hide Terminal", 0},
+    {CMD_TERMINAL_COPY, "terminal.copy", "&Terminal/Copy Terminal Selection", FL_CTRL | FL_SHIFT | 'c', 0, false, false, true},
+    {CMD_TERMINAL_PASTE, "terminal.paste", "&Terminal/Paste into Terminal", FL_CTRL | FL_SHIFT | 'v', 0, false, false, true},
+    {CMD_TERMINAL_FIND, "terminal.find", "&Terminal/Search Terminal History", FL_CTRL | FL_SHIFT | 'f', 0, false, false, true},
+    {CMD_TERMINAL_NEXT, "terminal.next", "&Terminal/Next Terminal", FL_CTRL | FL_SHIFT | FL_Page_Down, 0, false, false, true},
+    {CMD_TERMINAL_PREVIOUS, "terminal.previous", "&Terminal/Previous Terminal", FL_CTRL | FL_SHIFT | FL_Page_Up, 0, false, false, true},
+    {CMD_TERMINAL_ZOOM_IN, "terminal.zoomIn", "&Terminal/Increase Terminal Font Size", FL_CTRL | '+', 0, false, false, true},
+    {CMD_TERMINAL_ZOOM_OUT, "terminal.zoomOut", "&Terminal/Decrease Terminal Font Size", FL_CTRL | '-', 0, false, false, true},
+    {CMD_TERMINAL_ZOOM_RESET, "terminal.zoomReset", "&Terminal/Reset Terminal Font Size", FL_CTRL | '0', 0, false, false, true}
   };
   return specs;
 }
@@ -133,6 +152,8 @@ std::optional<Fl_Shortcut> parseShortcut(std::string text) {
   }
   if (key == "delete") return flags | FL_Delete;
   if (key == "insert") return flags | FL_Insert;
+  if (key == "pageup") return flags | FL_Page_Up;
+  if (key == "pagedown") return flags | FL_Page_Down;
   if (!(flags & (FL_CTRL | FL_ALT | FL_META))) return {}; // keep ordinary typing available
   if (key.size() == 1 && key.front() > ' ' && key.front() < '\x7f') return flags | key.front();
   if (key == "tab") return flags | FL_Tab;
@@ -157,7 +178,9 @@ bool CommandBindings::rebind(Cmd command, const std::string &text, std::string &
     return false;
   }
   for (const auto &spec : specs) {
-    if (*desired && spec.command != command && shortcut(spec.command) == *desired) {
+    const bool sharedScope = spec.terminalOnly == selected->terminalOnly ||
+                             spec.command == CMD_TERMINAL || command == CMD_TERMINAL;
+    if (*desired && sharedScope && spec.command != command && shortcut(spec.command) == *desired) {
       error = message("Shortcut already used by {0}.", {commandLabel(spec)});
       return false;
     }
@@ -183,12 +206,13 @@ void CommandBindings::load(const std::map<std::string, std::string> &overrides) 
   }
   // Resolve the complete set, so one command can reuse a key freed by a different override.
   for (;;) {
-    std::map<Fl_Shortcut, const CommandSpec *> used;
+    std::map<std::pair<Fl_Shortcut, bool>, const CommandSpec *> used;
     bool restored = false;
     for (const auto &spec : commandSpecs()) {
       const auto key = shortcut(spec.command);
       if (!key) continue;
-      const auto [it, inserted] = used.emplace(key, &spec);
+      if (spec.command == CMD_TERMINAL) used.emplace(std::make_pair(key, true), &spec);
+      const auto [it, inserted] = used.emplace(std::make_pair(key, spec.terminalOnly), &spec);
       if (inserted) continue;
       const auto *loser = customized.count(spec.command) ? &spec : it->second;
       const auto *owner = loser == &spec ? it->second : &spec;

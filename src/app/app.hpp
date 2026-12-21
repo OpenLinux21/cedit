@@ -14,6 +14,7 @@ Fl_Color displayColor(std::uint32_t rgb);
 
 enum class CommandList { Run, Rebind, Shortcuts, ViewShortcuts };
 enum class PreferencesPage { Appearance, EditorFont, Language };
+namespace terminal { class TerminalPanel; }
 
 class App {
 public:
@@ -39,10 +40,10 @@ public:
   project::Jobs projectJobs;
   std::shared_ptr<const project::Model> projectModel;
   bool projectBusy = false;
-  Fl_Double_Window *taskWindow = nullptr;
   Fl_Hold_Browser *taskLog = nullptr;
   Fl_Box *taskStatus = nullptr;
   std::vector<project::Location> taskLocations;
+  terminal::TerminalPanel *terminalPanel = nullptr;
   debug::Debugger debugger;
   debug::Status debugStatus = debug::Status::Idle;
   debug::Event debugSnapshot{debug::Event::Kind::Snapshot};
@@ -103,6 +104,13 @@ public:
   void savePreferences();
   void rememberFile(const fs::path &path);
   void saveSettings();
+  void openTerminal(const fs::path &directory, std::string shell = {});
+  void terminalCommand(Cmd command);
+  bool terminalCommandAvailable(Cmd command) const;
+  bool terminalShortcut();
+  void applyTerminalPreferences();
+  void shutdownTerminal();
+  void focusEditorOrTree();
 
   // ---------------------------------------------------------- Documents
   Doc * current();

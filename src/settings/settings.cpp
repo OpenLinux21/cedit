@@ -74,6 +74,49 @@ Json writeColors(const ColorOverrides &colors) {
   return json;
 }
 
+terminal::TerminalSettings readTerminal(const Json &object) {
+  terminal::TerminalSettings settings;
+  settings.font = value(object, "font", settings.font);
+  settings.shell = value(object, "shell", settings.shell);
+  settings.arguments = value(object, "arguments", settings.arguments);
+  settings.environment = value(object, "environment", settings.environment);
+  settings.fontSize = std::clamp(value(object, "fontSize", settings.fontSize), 8, 48);
+  settings.lineSpacing = std::clamp(value(object, "lineSpacing", settings.lineSpacing), 0, 20);
+  settings.characterSpacing = std::clamp(value(object, "characterSpacing", settings.characterSpacing), 0, 12);
+  settings.padding = std::clamp(value(object, "padding", settings.padding), 0, 32);
+  settings.history = std::clamp(value(object, "history", settings.history), 0, 20000);
+  settings.theme = static_cast<terminal::TerminalSettings::Theme>(std::clamp(value(object, "theme", 0), 0, 2));
+  settings.cursor = static_cast<terminal::TerminalSettings::Cursor>(std::clamp(value(object, "cursor", 0), 0, 2));
+  settings.scrollbar = static_cast<terminal::TerminalSettings::Scrollbar>(std::clamp(value(object, "scrollbar", 0), 0, 2));
+  settings.blink = value(object, "blink", settings.blink);
+  const auto colors = value(object, "colors", Json::object());
+  const auto read = [&colors](const std::string &key) { return parseColor(value(colors, key.c_str(), std::string{})); };
+  settings.foreground = read("foreground");
+  settings.background = read("background");
+  settings.cursorColor = read("cursor");
+  settings.selection = read("selection");
+  for (size_t i = 0; i < settings.palette.size(); ++i) settings.palette[i] = read(std::to_string(i));
+  return settings;
+}
+
+Json writeTerminal(const terminal::TerminalSettings &settings) {
+  ColorOverrides colors;
+  const auto write = [&colors](const std::string &key, std::optional<std::uint32_t> rgb) {
+    if (rgb) colors.emplace(key, *rgb);
+  };
+  write("foreground", settings.foreground);
+  write("background", settings.background);
+  write("cursor", settings.cursorColor);
+  write("selection", settings.selection);
+  for (size_t i = 0; i < settings.palette.size(); ++i) write(std::to_string(i), settings.palette[i]);
+  return {{"font", settings.font}, {"shell", settings.shell}, {"arguments", settings.arguments},
+          {"environment", settings.environment}, {"fontSize", settings.fontSize},
+          {"lineSpacing", settings.lineSpacing}, {"characterSpacing", settings.characterSpacing},
+          {"padding", settings.padding}, {"history", settings.history}, {"theme", static_cast<int>(settings.theme)},
+          {"cursor", static_cast<int>(settings.cursor)}, {"scrollbar", static_cast<int>(settings.scrollbar)},
+          {"blink", settings.blink}, {"colors", writeColors(colors)}};
+}
+
 ProjectSettings readProject(const Json &object) {
   ProjectSettings settings;
   settings.configuration = value(object, "configuration", settings.configuration);
@@ -142,6 +185,7 @@ Settings Settings::load() {
       if (it->is_string()) settings.shortcuts[it.key()] = it->get<std::string>();
   settings.interfaceOverrides = readColors(config, "interfaceColors");
   settings.syntaxOverrides = readColors(config, "syntaxColors");
+  settings.terminal = readTerminal(value(config, "terminal", Json::object()));
   const auto projects = value(config, "projects", Json::object());
   for (auto item = projects.begin(); projects.is_object() && item != projects.end(); ++item)
     if (item->is_object()) settings.projects.emplace(item.key(), readProject(*item));
@@ -169,7 +213,8 @@ bool Settings::savePreferences(std::string &error) const {
   const Json config = {{"locale", locale}, {"font", font}, {"uiFont", uiFont}, {"fontSize", fontSize},
                         {"wordWrap", wrap}, {"shortcuts", shortcuts},
                         {"interfaceColors", writeColors(interfaceOverrides)},
-                        {"syntaxColors", writeColors(syntaxOverrides)}, {"projects", writeProjects(projects)}};
+                        {"syntaxColors", writeColors(syntaxOverrides)}, {"projects", writeProjects(projects)},
+                        {"terminal", writeTerminal(terminal)}};
   return writeJson(userDirectory(false), "settings.json", config, error);
 }
 

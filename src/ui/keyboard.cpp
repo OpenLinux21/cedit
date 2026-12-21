@@ -1,12 +1,14 @@
 #include "app.hpp"
 
 #include "picker.hpp"
+#include "terminal_panel.hpp"
 
 #include <atomic>
 #include <future>
 
 bool App::commandAvailable(Cmd command) {
   if (treeCommand(command)) return fileTreeCommandAvailable(command);
+  if (::terminalCommand(command)) return terminalCommandAvailable(command);
   if (treeOperation && (command == CMD_SAVE || command == CMD_SAVE_AS || command == CMD_SAVE_ALL ||
                         command == CMD_WORKSPACE || command == CMD_QUIT)) return false;
   if (Fl::focus() == body->tree && (command == CMD_CUT || command == CMD_COPY || command == CMD_PASTE))
@@ -63,21 +65,30 @@ void App::commandPalette(CommandList mode) {
 
 void App::focusPane(int direction) {
   std::vector<Fl_Widget *> panes{body->tree};
-  if (Doc *d = current()) panes.push_back(d->editor);
-  if (!body->collapsed) panes.push_back(body->problems);
-  auto it = std::find(panes.begin(), panes.end(), Fl::focus());
+  if (Doc *d = current(); d && d->editor->visible_r()) panes.push_back(d->editor);
+  if (body->bottom == BottomPane::Problems) panes.push_back(body->problems);
+  if (body->bottom == BottomPane::Build && taskLog) panes.push_back(taskLog);
+  if (terminalPanel && terminalPanel->visible_r()) panes.push_back(terminalPanel);
+  panes.erase(std::remove_if(panes.begin(), panes.end(), [](auto *pane) { return !pane->visible_r(); }), panes.end());
+  if (panes.empty()) return;
+  auto *focused = terminalPanel && terminalPanel->hasFocus() ? static_cast<Fl_Widget *>(terminalPanel) : Fl::focus();
+  const auto it = std::find(panes.begin(), panes.end(), focused);
+  const auto focus = [this](Fl_Widget *widget) {
+    if (widget == terminalPanel) terminalPanel->focusTerminal();
+    else widget->take_focus();
+  };
   if (it == panes.end()) {
-    (direction > 0 ? panes.front() : panes.back())->take_focus();
+    focus(direction > 0 ? panes.front() : panes.back());
   } else {
     const auto size = static_cast<int>(panes.size());
     const auto index = static_cast<int>(it - panes.begin());
-    panes[(index + direction + size) % size]->take_focus();
+    focus(panes[(index + direction + size) % size]);
   }
 }
 
 void App::cycleProblem(int direction) {
   if (shown.empty()) return;
-  if (body->collapsed) togglePanel();
+  if (body->bottom != BottomPane::Problems) togglePanel();
   const int count = static_cast<int>(shown.size());
   const int before = body->problems->value() - 2;
   const int index = before < 0 ? (direction > 0 ? 0 : count - 1) : (before + direction + count) % count;

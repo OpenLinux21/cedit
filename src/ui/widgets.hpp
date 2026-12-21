@@ -152,7 +152,8 @@ public:
 
 static const int PAD = 6, MENU_H = 28, STATUS_H = 26, TAB_H = 28, HEADER_H = 26;
 
-// Middle area: tree | tabbed editors / problem panel; only the editors stretch on resize
+enum class BottomPane { None, Problems, Build, Terminal };
+
 class Body : public Fl_Group {
 public:
   Fl_Tree *tree = nullptr;
@@ -162,9 +163,13 @@ public:
   Fl_Tabs *tabs = nullptr;
   Fl_Box *welcome = nullptr;
   Fl_Button *header = nullptr;
+  Fl_Button *problemsButton = nullptr, *buildButton = nullptr, *terminalButton = nullptr;
   Fl_Hold_Browser *problems = nullptr;
-  int treeW = 240, panelH = 160;
+  Fl_Widget *terminalPane = nullptr, *buildPane = nullptr;
+  int treeW = 240, panelH = 160, terminalH = 280, buildH = 220;
   bool collapsed = false;
+  bool terminalCollapsed = false, terminalMaximized = false;
+  BottomPane bottom = BottomPane::Problems;
 
   Body(int X, int Y, int W, int H) : Fl_Group(X, Y, W, H) {}
   void resize(int X, int Y, int W, int H) override {
@@ -174,21 +179,48 @@ public:
   void layout() {
     int inner = w() - 2 * PAD;
     int tw = std::max(120, std::min(treeW, inner - 320));
-    int ph = collapsed ? HEADER_H : std::max(90, std::min(panelH, h() - 180));
-    int top = h() - ph - PAD;
+    const bool term = bottom == BottomPane::Terminal && !terminalCollapsed && terminalPane;
+    const bool build = bottom == BottomPane::Build && buildPane;
+    const bool diagnostics = bottom == BottomPane::Problems && !collapsed;
+    const int available = h();
+    int ph = 0;
+    if (diagnostics) ph = std::clamp(panelH, 90, std::max(90, available - 180));
+    if (build) ph = std::clamp(buildH, 110, std::max(110, available - 100));
+    if (term) ph = terminalMaximized ? available : std::clamp(terminalH, 120, std::max(120, available - 100));
+    const int top = available - ph - (ph ? PAD : 0);
     int X = x() + PAD, ex = X + tw + PAD, ew = inner - tw - PAD;
     treeTitle->resize(X, y(), tw - HEADER_H, HEADER_H);
     treeNew->resize(X + tw - HEADER_H, y(), HEADER_H, HEADER_H);
-    tree->resize(X, y() + HEADER_H, tw, top - HEADER_H);
-    vsplit->resize(X + tw, y(), PAD, top);
-    tabs->resize(ex, y(), ew, top);
-    welcome->resize(ex, y(), ew, top);
-    for (int i = 0; i < tabs->children(); ++i) tabs->child(i)->resize(ex, y() + TAB_H, ew, top - TAB_H);
+    for (auto *widget : std::array<Fl_Widget *, 6>{treeTitle, treeNew, tree, vsplit, tabs, welcome}) {
+      if (top > HEADER_H) {
+        // Document tabs and the welcome view select their own visibility.
+        if (widget != tabs && widget != welcome) widget->show();
+        else if (widget == tabs ? tabs->children() > 0 : tabs->children() == 0) widget->show();
+      } else widget->hide();
+    }
+    if (top > HEADER_H) {
+      tree->resize(X, y() + HEADER_H, tw, top - HEADER_H);
+      vsplit->resize(X + tw, y(), PAD, top);
+      tabs->resize(ex, y(), ew, top);
+      welcome->resize(ex, y(), ew, top);
+      for (int i = 0; i < tabs->children(); ++i) tabs->child(i)->resize(ex, y() + TAB_H, ew, top - TAB_H);
+    }
     hsplit->resize(X, y() + top, inner, PAD);
-    header->resize(X, y() + top + PAD, inner, HEADER_H);
-    problems->resize(X, y() + top + PAD + HEADER_H, inner, std::max(1, ph - HEADER_H));
-    if (collapsed) { problems->hide(); hsplit->deactivate(); }
-    else { problems->show(); hsplit->activate(); }
+    const auto paneY = y() + top + PAD;
+    if (ph && !(term && terminalMaximized)) hsplit->show();
+    else hsplit->hide();
+    header->resize(X, paneY, inner, HEADER_H);
+    problems->resize(X, paneY + HEADER_H, inner, std::max(1, ph - HEADER_H));
+    if (diagnostics) { header->show(); problems->show(); }
+    else { header->hide(); problems->hide(); }
+    for (const auto &[pane, visible] : {std::pair{terminalPane, term}, std::pair{buildPane, build}}) {
+      if (!pane) continue;
+      if (visible) { pane->resize(X, paneY, inner, ph); pane->show(); }
+      else pane->hide();
+    }
+    problemsButton->value(diagnostics);
+    buildButton->value(build);
+    terminalButton->value(term);
     redraw();
   }
 };

@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "font_dialog.hpp"
+#include "terminal_preferences.hpp"
 
 #include <FL/Fl_Choice.H>
 #include <FL/Fl_Color_Chooser.H>
@@ -243,6 +244,7 @@ struct Preferences {
     }, this);
     action(tr("Compilation Database..."), 170, CMD_DATABASE);
     languagePage->end();
+    createTerminalPreferences(app, 12, 42, WIDTH - 24, 356);
     tabs.end();
     tabs.when(FL_WHEN_CHANGED);
     tabs.callback([](Fl_Widget *, void *data) {

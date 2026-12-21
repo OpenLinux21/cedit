@@ -118,14 +118,13 @@ void App::jumpTo(Doc &d, int line, int col) {
 }
 
 void App::togglePanel() {
-  const bool hadFocus = Fl::focus() == body->problems;
-  body->collapsed = !body->collapsed;
+  const bool hadFocus = Fl::focus() == body->problems || Fl::focus() == body->header;
+  body->collapsed = body->bottom == BottomPane::Problems;
+  body->bottom = body->collapsed ? BottomPane::None : BottomPane::Problems;
   setToggle(CMD_PANEL, !body->collapsed);
+  setToggle(CMD_TERMINAL, false);
   body->layout();
-  if (hadFocus && body->collapsed) {
-    if (Doc *d = current()) d->editor->take_focus();
-    else body->tree->take_focus();
-  }
+  if (hadFocus && body->collapsed) focusEditorOrTree();
   refreshProblems();
 }
 
@@ -183,13 +182,7 @@ void App::updateLabels() {
 }
 
 void App::refreshAll() {
-  if (docs.empty()) {
-    body->tabs->hide();
-    body->welcome->show();
-  } else {
-    body->welcome->hide();
-    body->tabs->show();
-  }
+  body->layout();
   updateLabels();
   refreshProblems();
   win->redraw();

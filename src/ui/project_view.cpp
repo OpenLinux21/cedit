@@ -178,13 +178,14 @@ void App::jumpToProjectLocation(const project::Location &location) {
 }
 
 void App::showTaskLog() {
-  if (!taskWindow) {
+  if (!body->buildPane) {
     Fl_Group *previous = Fl_Group::current();
-    Fl_Group::current(nullptr);
-    taskWindow = new Fl_Double_Window(820, 400, tr("Task Log"));
-    taskStatus = new Fl_Box(8, 4, 800, 24);
+    body->begin();
+    auto *pane = new Fl_Group(0, 0, 820, 220);
+    body->buildPane = pane;
+    taskStatus = new Fl_Box(8, 4, 800, 24, tr("Build"));
     taskStatus->align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_CLIP);
-    taskLog = new Problems(8, 30, 804, 325);
+    taskLog = new Problems(8, 30, 804, 150);
     taskLog->textfont(FL_COURIER);
     taskLog->format_char(0);
     taskLog->when(FL_WHEN_RELEASE);
@@ -194,7 +195,7 @@ void App::showTaskLog() {
       if (line > 0 && static_cast<size_t>(line) <= app.taskLocations.size())
         app.jumpToProjectLocation(app.taskLocations[static_cast<size_t>(line - 1)]);
     }, this);
-    auto *input = new Fl_Input(111, 363, 585, 28, tr("Program input"));
+    auto *input = new Fl_Input(111, 185, 585, 28, tr("Program input"));
     input->when(FL_WHEN_ENTER_KEY_ALWAYS);
     input->callback([](Fl_Widget *widget, void *data) {
       auto &field = *static_cast<Fl_Input *>(widget);
@@ -204,14 +205,19 @@ void App::showTaskLog() {
       else if (app.projectBusy) app.projectJobs.send(std::move(input));
       field.value("");
     }, this);
-    auto *cancel = new Fl_Button(704, 363, 108, 28, tr("Cancel Task"));
+    auto *cancel = new Fl_Button(704, 185, 108, 28, tr("Cancel Task"));
     cancel->callback([](Fl_Widget *, void *data) { static_cast<App *>(data)->command(CMD_CANCEL_BUILD); }, this);
-    taskWindow->end();
-    taskWindow->resizable(taskLog);
-    taskWindow->size_range(520, 200);
+    pane->end();
+    pane->resizable(taskLog);
     Fl_Group::current(previous);
+    taskLog->color(uiColor(ProblemsBg));
+    taskLog->textcolor(fl_contrast(FL_FOREGROUND_COLOR, uiColor(ProblemsBg)));
+    taskLog->selection_color(uiColor(SelectionBg));
   }
-  taskWindow->show();
+  body->bottom = BottomPane::Build;
+  setToggle(CMD_PANEL, false);
+  setToggle(CMD_TERMINAL, false);
+  body->layout();
 }
 
 void App::appendTaskOutput(const std::string &text, project::Location location) {
@@ -283,7 +289,14 @@ void App::projectCommand(Cmd command) {
     return;
   }
   if (command == CMD_BUILD_LOG) {
-    showTaskLog();
+    if (body->bottom == BottomPane::Build) {
+      body->bottom = BottomPane::None;
+      body->layout();
+      focusEditorOrTree();
+    } else {
+      showTaskLog();
+      taskLog->take_focus();
+    }
     return;
   }
   if (projectBusy || debugActive()) {
