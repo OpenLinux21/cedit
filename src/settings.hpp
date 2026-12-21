@@ -7,7 +7,7 @@
 #include <vector>
 
 struct Settings {
-  std::string locale = "en_US", font;
+  std::string locale = "en_US", font, uiFont;
   int fontSize = 14;
   bool wrap = true;
   std::map<std::string, std::string> shortcuts;

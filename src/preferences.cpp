@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "font_dialog.hpp"
 
 #include <FL/Fl_Choice.H>
 #include <FL/Fl_Color_Chooser.H>
@@ -178,27 +179,70 @@ struct Preferences {
                        interfaceColors.data(), UiColorCount, app.settings.interfaceOverrides};
   ColorPage syntax{app, tr("Syntax Highlighting"), tr("Adjust C/C++ syntax colors. Changes apply immediately."),
                    syntaxColors.data(), STYLE_BASE, app.settings.syntaxOverrides};
+  Fl_Group *editorPage = nullptr, *languagePage = nullptr;
+  Fl_Input *uiFamily = nullptr, *codeFamily = nullptr;
+  Fl_Spinner *codeSize = nullptr;
+  Fl_Box *uiFontNote = nullptr, *codeFontNote = nullptr, *fontError = nullptr;
+  Fl_Choice *language = nullptr;
+  Fl_Box *languageNote = nullptr;
 
   explicit Preferences(App &app) : app(app) {
-    section(tr("Editor"), tr("Configure how source files are displayed."));
+    editorPage = section(tr("Editor"), tr("Configure fonts and how source files are displayed."));
     auto *wrap = new Fl_Check_Button(24, 86, 290, 30, tr("Word Wrap"));
     wrap->value(app.wrap);
     wrap->callback([](Fl_Widget *, void *data) { static_cast<App *>(data)->command(CMD_WRAP); }, &app);
-    action(tr("Select Font..."), 126, CMD_FONT);
-    Fl_Group::current()->end();
+    uiFamily = new Fl_Input(162, 124, 514, 28, tr("Interface font:"));
+    codeFamily = new Fl_Input(162, 184, 398, 28, tr("Code font:"));
+    uiFamily->value(app.settings.uiFont.c_str());
+    codeFamily->value(app.settings.font.c_str());
+    for (auto *input : {uiFamily, codeFamily}) {
+      input->when(FL_WHEN_ENTER_KEY_ALWAYS);
+      input->callback([](Fl_Widget *, void *data) { static_cast<Preferences *>(data)->applyFonts(); }, this);
+    }
+    uiFontNote = note(162, 154, 514, 23);
+    codeFontNote = note(162, 214, 514, 23);
+    auto *browse = new Fl_Button(572, 184, 104, 28, tr("Browse..."));
+    browse->callback([](Fl_Widget *, void *data) { static_cast<Preferences *>(data)->browseFonts(); }, this);
+    codeSize = new Fl_Spinner(162, 247, 85, 28, tr("Code font size:"));
+    codeSize->range(8, 48);
+    codeSize->value(app.fontSize);
+    note(24, 290, 652, 44, tr("Enter comma-separated font families, for example 'JetBrains Mono', "
+                              "'Noto Sans Mono', monospace. Leave blank for the default."));
+    auto *apply = new Fl_Button(24, 353, 134, 30, tr("Apply Fonts"));
+    apply->callback([](Fl_Widget *, void *data) { static_cast<Preferences *>(data)->applyFonts(); }, this);
+    fontError = note(172, 353, 504, 30);
+    refreshFontNotes();
+    editorPage->end();
 
-    section(tr("Shortcuts"), tr("View or customize command shortcuts."));
+    auto *shortcutPage = section(tr("Shortcuts"), tr("View or customize command shortcuts."));
     auto *shortcuts = new Fl_Button(24, 86, 242, 30, tr("Keyboard Shortcuts"));
     shortcuts->callback([](Fl_Widget *, void *data) {
       static_cast<App *>(data)->commandPalette(CommandList::ViewShortcuts);
     }, &app);
     action(tr("Change Shortcut..."), 126, CMD_REBIND);
-    Fl_Group::current()->end();
+    shortcutPage->end();
 
-    section(tr("Language and Analysis"), tr("Choose the interface language and configure project diagnostics."));
-    action(tr("Interface Language..."), 86, CMD_LANGUAGE);
-    action(tr("Compilation Database..."), 126, CMD_DATABASE);
-    Fl_Group::current()->end();
+    languagePage = section(tr("Language and Analysis"),
+                           tr("Choose the interface language and configure project diagnostics."));
+    language = new Fl_Choice(162, 86, 235, 29, tr("Interface language:"));
+    const auto &locales = uiLocales();
+    for (size_t i = 0; i < locales.size(); ++i) {
+      language->add(locales[i].label);
+      if (app.settings.locale == locales[i].id) language->value(static_cast<int>(i));
+    }
+    if (locales.size() < 2) language->deactivate();
+    languageNote = note(162, 121, 514, 28);
+    refreshLanguageNote();
+    language->callback([](Fl_Widget *, void *data) {
+      auto &self = *static_cast<Preferences *>(data);
+      const auto &locale = uiLocales()[self.language->value()];
+      if (self.app.settings.locale == locale.id) return;
+      self.app.settings.locale = locale.id;
+      self.refreshLanguageNote();
+      self.app.savePreferences();
+    }, this);
+    action(tr("Compilation Database..."), 170, CMD_DATABASE);
+    languagePage->end();
     tabs.end();
     tabs.when(FL_WHEN_CHANGED);
     tabs.callback([](Fl_Widget *, void *data) {
@@ -216,18 +260,76 @@ struct Preferences {
     window.set_modal();
   }
 
-  void run() {
+  void run(PreferencesPage page) {
+    Fl_Widget *focus = nullptr;
+    if (page == PreferencesPage::EditorFont) {
+      tabs.value(editorPage);
+      focus = codeFamily;
+    } else if (page == PreferencesPage::Language) {
+      tabs.value(languagePage);
+      focus = language;
+    }
     window.position(app.win->x() + (app.win->w() - WIDTH) / 2,
                     app.win->y() + (app.win->h() - HEIGHT) / 2);
     window.show();
+    if (focus) focus->take_focus();
     while (window.shown()) Fl::wait();
   }
 
 private:
-  void section(const char *label, const char *description) {
-    new Fl_Group(12, 42, WIDTH - 24, 356, label);
-    auto *text = new Fl_Box(24, 51, 652, 29, description);
+  Fl_Box *note(int x, int y, int w, int h, const char *label = nullptr) {
+    auto *text = new Fl_Box(x, y, w, h, label);
     text->align(FL_ALIGN_INSIDE | FL_ALIGN_LEFT | FL_ALIGN_WRAP);
+    return text;
+  }
+
+  Fl_Group *section(const char *label, const char *description) {
+    auto *group = new Fl_Group(12, 42, WIDTH - 24, 356, label);
+    note(24, 51, 652, 29, description);
+    return group;
+  }
+
+  void refreshLanguageNote() {
+    languageNote->label(app.settings.locale == app.activeLocale ? nullptr :
+                        tr("Restart cedit to apply the selected language."));
+    languageNote->redraw();
+  }
+
+  void refreshFontNotes() {
+    uiFontNote->copy_label(message("Using: {0}", {Fl::get_font_name(FL_HELVETICA)}).c_str());
+    codeFontNote->copy_label(message("Using: {0}", {Fl::get_font_name(app.font)}).c_str());
+  }
+
+  void applyFonts() {
+    for (auto *input : {uiFamily, codeFamily}) {
+      if (parseFontList(input->value())) continue;
+      fontError->label(tr("Invalid font list. Check the commas and quotes."));
+      fontError->redraw();
+      input->take_focus();
+      return;
+    }
+    app.settings.uiFont = uiFamily->value();
+    app.settings.font = codeFamily->value();
+    app.settings.fontSize = static_cast<int>(codeSize->value());
+    app.applyFontPreferences();
+    refreshFontNotes();
+    fontError->label(nullptr);
+    app.savePreferences();
+  }
+
+  void browseFonts() {
+    Fl_Group::current(nullptr);
+    const auto &family = resolveFont(codeFamily->value(), FontRole::Code, app.activeLocale);
+    FontDialog dialog(family.faces[0], static_cast<int>(codeSize->value()));
+    if (!dialog.run()) return;
+    std::string quoted = "\"";
+    for (const char ch : std::string_view(Fl::get_font_name(dialog.chosen))) {
+      if (ch == '"' || ch == '\\') quoted += '\\';
+      quoted += ch;
+    }
+    quoted += '"';
+    codeFamily->value(quoted.c_str());
+    codeSize->value(dialog.size.value());
   }
 
   void action(const char *label, int y, Cmd command) {
@@ -237,12 +339,12 @@ private:
 };
 }
 
-void App::showPreferences() {
+void App::showPreferences(PreferencesPage page) {
   auto *previous = Fl::focus();
   Fl_Group::current(nullptr);
   {
     Preferences preferences(*this);
-    preferences.run();
+    preferences.run(page);
   }
   if (previous && previous->visible_r()) previous->take_focus();
 }

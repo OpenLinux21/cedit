@@ -1,6 +1,7 @@
 #pragma once
 #include "widgets.hpp"
 #include "i18n.hpp"
+#include "fonts.hpp"
 
 // ============================================================ Font dialog
 class Preview : public Fl_Widget {
@@ -30,13 +31,9 @@ struct FontDialog {
   static std::vector<Entry> &fonts() {
     static std::vector<Entry> list;
     if (list.empty()) {
-      Fl_Font count = Fl::set_fonts("*");
       std::set<std::string> seen;
-      for (Fl_Font i = 0; i < count; ++i) {
-        int attr = 0;
-        const char *name = Fl::get_font_name(i, &attr);
-        if (name && *name && attr == 0 && seen.insert(name).second) list.push_back({i, name, -1});
-      }
+      for (const auto &family : installedFonts())
+        if (seen.insert(family.name).second) list.push_back({family.faces[0], family.name, -1});
       std::sort(list.begin(), list.end(), [](const Entry &a, const Entry &b) {
         return lowerAscii(a.name) < lowerAscii(b.name);
       });

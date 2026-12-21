@@ -1,5 +1,5 @@
 #include "app.hpp"
-#include "font_dialog.hpp"
+#include "fonts.hpp"
 
 void App::applyView(Doc &d) {
   d.editor->textfont(font);
@@ -20,10 +20,8 @@ void App::updateLineNumberWidth(Doc &d) {
   if (d.editor->linenumber_width() != width) d.editor->linenumber_width(width);
 }
 
-void App::setFont(Fl_Font f, int size) {
-  font = f;
+void App::setFontSize(int size) {
   fontSize = std::max(8, std::min(48, size));
-  settings.font = font == FL_COURIER ? "" : Fl::get_font_name(font);
   settings.fontSize = fontSize;
   buildStyles();
   for (auto &d : docs) {
@@ -32,22 +30,11 @@ void App::setFont(Fl_Font f, int size) {
   }
 }
 
-void App::chooseFont() {
-  FontDialog dlg(font, fontSize);
-  if (dlg.run()) {
-    setFont(dlg.chosen, static_cast<int>(dlg.size.value()));
-    savePreferences();
-  }
-}
-
-void App::restoreFont() {
-  if (settings.font.empty()) return;
-  for (const auto &entry : FontDialog::fonts()) {
-    if (entry.name != settings.font) continue;
-    font = entry.id;
-    return;
-  }
-  settings.font.clear();
+void App::applyFontPreferences() {
+  installUiFont(resolveFont(settings.uiFont, FontRole::Interface, activeLocale));
+  font = resolveFont(settings.font, FontRole::Code, activeLocale).faces[0];
+  setFontSize(settings.fontSize);
+  if (win) Fl::redraw();
 }
 
 void App::savePreferences() {

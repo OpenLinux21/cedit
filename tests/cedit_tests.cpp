@@ -1,4 +1,5 @@
 #include "commands.hpp"
+#include "fonts.hpp"
 #include "i18n.hpp"
 #include "language.hpp"
 #include "settings.hpp"
@@ -61,6 +62,8 @@ void settingsTest(const fs::path &root) {
   require(colorValue(settings.interfaceOverrides, interfaceColors[EditorBg]) ==
           interfaceColors[EditorBg].rgb, "default editor color without overrides");
   settings.locale = "unavailable";
+  settings.font = "JetBrains Mono"; // a legacy single-family preference
+  settings.uiFont = "'Noto Sans', sans-serif";
   settings.fontSize = 21;
   settings.wrap = false;
   settings.panelCollapsed = true;
@@ -76,10 +79,26 @@ void settingsTest(const fs::path &root) {
   settings = Settings::load();
   require(settings.fontSize == 21 && !settings.wrap && settings.panelCollapsed &&
           settings.workspace == root && settings.recentFiles.size() == 1, "configuration round trip");
+  require(settings.font == "JetBrains Mono" && settings.uiFont == "'Noto Sans', sans-serif",
+          "legacy code font and UI font list round trip");
   require(settings.interfaceOverrides.at("editor") == 0xDCE7EC &&
           settings.syntaxOverrides.at("function") == 0, "palette override round trip, including black");
-  require(std::string(setUiLocale(settings.locale)) == "en_US" && uiLocales().size() == 1, "locale fallback");
+  require(std::string(setUiLocale(settings.locale)) == "en_US", "locale fallback");
+  require(std::string(setUiLocale("zh_CN")) == "zh_CN" && std::string(tr("Settings")) == u8"设置" &&
+          std::string(uiLocales().at(1).label) == "Chinese (Simplified)", "Chinese UI with English language name");
+  require(message("Ln {0}, Col {1}", {"1", "2"}) == u8"行 1，列 2", "translated message arguments");
+  for (const auto &spec : commandSpecs())
+    if (spec.command == CMD_PREFERENCES)
+      require(commandLabel(spec) == u8"设置…", "localized command labels omit menu mnemonics");
+  setUiLocale("en_US");
   require(message("{1} {0}", {"first", "second"}) == "second first", "message arguments");
+  const auto fontList = parseFontList(R"(  'JetBrains Mono', "Name, With Comma", 'Family\'s Name', monospace  )");
+  require(fontList && *fontList == std::vector<std::string>{"JetBrains Mono", "Name, With Comma",
+                                                           "Family's Name", "monospace"},
+          "VS Code style font list accepts quotes, escaped quotes, and embedded commas");
+  require(parseFontList("  ")->empty() && !parseFontList("'Unclosed") &&
+          !parseFontList("'Font' Extra") && !parseFontList("Font, ") && !parseFontList("Font,,monospace"),
+          "empty font override and invalid font lists");
   CommandBindings bindings;
   bindings.load(settings.shortcuts);
   require(bindings.shortcut(CMD_QUICK_OPEN) == (FL_CTRL | 'k'), "custom binding");

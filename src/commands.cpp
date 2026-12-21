@@ -64,6 +64,9 @@ const std::vector<CommandSpec> &commandSpecs() {
 std::string commandLabel(const CommandSpec &spec) {
   std::string label = tr(spec.menuPath);
   label.erase(0, label.find_last_of('/') + 1);
+  const auto mnemonic = label.find("(&");
+  if (mnemonic != label.npos && mnemonic + 3 < label.size() && label[mnemonic + 3] == ')')
+    label.erase(mnemonic, 4);
   label.erase(std::remove(label.begin(), label.end(), '&'), label.end());
   return label;
 }

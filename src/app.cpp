@@ -1,15 +1,15 @@
 #include "app.hpp"
 
 void App::build() {
-  settings.locale = setUiLocale(settings.locale);
+  activeLocale = setUiLocale(settings.locale);
+  settings.locale = activeLocale;
   fl_ok = tr("OK");
   fl_cancel = tr("Cancel");
   fl_close = tr("Close");
   fl_yes = tr("Yes");
   fl_no = tr("No");
   wrap = settings.wrap;
-  fontSize = settings.fontSize;
-  restoreFont();
+  applyFontPreferences();
   bindings.load(settings.shortcuts);
   win = new MainWindow(1200, 800, tr("cedit"));
   menu = new Fl_Menu_Bar(0, 0, 1200, MENU_H);
@@ -144,14 +144,14 @@ void App::command(Cmd c) {
     case CMD_PANEL: togglePanel(); break;
     case CMD_NEXT_TAB: cycleTab(1); break;
     case CMD_PREV_TAB: cycleTab(-1); break;
-    case CMD_ZOOM_IN: setFont(font, fontSize + 1); break;
-    case CMD_ZOOM_OUT: setFont(font, fontSize - 1); break;
-    case CMD_ZOOM_RESET: setFont(font, DEFAULT_FONT_SIZE); break;
+    case CMD_ZOOM_IN: setFontSize(fontSize + 1); break;
+    case CMD_ZOOM_OUT: setFontSize(fontSize - 1); break;
+    case CMD_ZOOM_RESET: setFontSize(DEFAULT_FONT_SIZE); break;
     case CMD_CHECK:
       if (body->collapsed) togglePanel();
       runCheck();
       break;
-    case CMD_FONT: chooseFont(); break;
+    case CMD_FONT: showPreferences(PreferencesPage::EditorFont); break;
     case CMD_KEYS: commandPalette(CommandList::Shortcuts); break;
     case CMD_ABOUT:
       fl_message_title(tr("About"));
@@ -175,7 +175,7 @@ void App::command(Cmd c) {
       body->layout();
       break;
     case CMD_DATABASE: chooseDatabase(); break;
-    case CMD_LANGUAGE: chooseLocale(); break;
+    case CMD_LANGUAGE: showPreferences(PreferencesPage::Language); break;
     case CMD_REBIND: commandPalette(CommandList::Rebind); break;
     case CMD_PREFERENCES: showPreferences(); break;
   }

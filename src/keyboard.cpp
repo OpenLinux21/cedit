@@ -55,20 +55,6 @@ void App::commandPalette(CommandList mode) {
   }
 }
 
-void App::chooseLocale() {
-  std::vector<PickerRow> rows;
-  for (const auto &locale : uiLocales())
-    rows.push_back({static_cast<int>(rows.size()), locale.label,
-                    settings.locale == locale.id ? tr("Current language") : ""});
-  if (const auto selection = pick(tr("Interface Language"), std::move(rows))) {
-    const auto &locale = uiLocales()[*selection];
-    if (settings.locale == locale.id) return;
-    settings.locale = locale.id;
-    savePreferences();
-    fl_message("%s", tr("Restart cedit to apply the selected language."));
-  }
-}
-
 void App::focusPane(int direction) {
   std::vector<Fl_Widget *> panes{body->tree};
   if (Doc *d = current()) panes.push_back(d->editor);

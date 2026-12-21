@@ -9,6 +9,7 @@ static const int DEFAULT_FONT_SIZE = 14;
 Fl_Color displayColor(std::uint32_t rgb);
 
 enum class CommandList { Run, Rebind, Shortcuts, ViewShortcuts };
+enum class PreferencesPage { Appearance, EditorFont, Language };
 
 class App {
 public:
@@ -27,6 +28,7 @@ public:
   int fontSize = DEFAULT_FONT_SIZE;
   bool wrap = true;
   Settings settings = Settings::load();
+  std::string_view activeLocale = "en_US";
   CommandBindings bindings;
   Fl_Text_Display::Style_Table_Entry styles[STYLE_COUNT];
   LanguageAnalysis analysis{[this] { Fl::awake(resultsReady, this); }};
@@ -60,12 +62,10 @@ public:
   void cycleProblem(int direction);
   void chooseDatabase();
   void configureAnalysis(fs::path directory = {});
-  void chooseLocale();
-  void showPreferences();
+  void showPreferences(PreferencesPage page = PreferencesPage::Appearance);
   void savePreferences();
   void rememberFile(const fs::path &path);
   void saveSettings();
-  void restoreFont();
 
   // ---------------------------------------------------------- Documents
   Doc * current();
@@ -116,9 +116,8 @@ public:
 
   void updateLineNumberWidth(Doc &d);
 
-  void setFont(Fl_Font f, int size);
-
-  void chooseFont();
+  void setFontSize(int size);
+  void applyFontPreferences();
 
   // Restyle; without redisplay, the style buffer selection tells the display what to redraw
   void highlight(Doc &d, bool redisplay);

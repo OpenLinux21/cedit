@@ -105,6 +105,7 @@ Settings Settings::load() {
   const auto config = readJson(userDirectory(false), "settings.json");
   settings.locale = value(config, "locale", settings.locale);
   settings.font = value(config, "font", settings.font);
+  settings.uiFont = value(config, "uiFont", settings.uiFont);
   settings.fontSize = std::clamp(value(config, "fontSize", settings.fontSize), 8, 48);
   settings.wrap = value(config, "wordWrap", settings.wrap);
   const auto bindings = config.find("shortcuts");
@@ -134,7 +135,7 @@ Settings Settings::load() {
 }
 
 bool Settings::savePreferences(std::string &error) const {
-  const Json config = {{"locale", locale}, {"font", font}, {"fontSize", fontSize},
+  const Json config = {{"locale", locale}, {"font", font}, {"uiFont", uiFont}, {"fontSize", fontSize},
                         {"wordWrap", wrap}, {"shortcuts", shortcuts},
                         {"interfaceColors", writeColors(interfaceOverrides)},
                         {"syntaxColors", writeColors(syntaxOverrides)}};

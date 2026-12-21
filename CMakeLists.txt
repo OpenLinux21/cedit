@@ -5,6 +5,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 find_package(FLTK 1.4 CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json 3.9 CONFIG REQUIRED)
@@ -26,6 +27,7 @@ add_library(cedit_support STATIC
     src/clangd_session.cpp
     src/commands.cpp
     src/file_io.cpp
+    src/fonts.cpp
     src/highlight.cpp
     src/i18n.cpp
     src/language.cpp

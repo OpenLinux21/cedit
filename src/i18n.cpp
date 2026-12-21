@@ -5,8 +5,13 @@
 
 namespace {
 using Catalog = std::map<std::string_view, const char *>;
-const std::vector<UiLocale> locales{{"en_US", "English (US)"}};
-const std::map<std::string_view, Catalog> catalogs{{"en_US", {}}};
+const std::vector<UiLocale> locales{{"en_US", "English (US)"}, {"zh_CN", "Chinese (Simplified)"}};
+const std::map<std::string_view, Catalog> catalogs{
+    {"en_US", {}},
+    {"zh_CN", {
+#include "i18n_zh_cn.inc"
+    }},
+};
 const Catalog *active = &catalogs.at("en_US");
 }
 
