@@ -52,6 +52,8 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_CHECK, "analysis.check", "&Tools/&Check Syntax", FL_F + 7, 0, true},
     {CMD_NEXT_PROBLEM, "analysis.nextProblem", "&Tools/&Next Problem", FL_F + 8, 0, true},
     {CMD_PREV_PROBLEM, "analysis.previousProblem", "&Tools/P&revious Problem", FL_SHIFT | (FL_F + 8), 0, true},
+    {CMD_COPY_PROBLEM, "analysis.copyProblem", "Problems/Copy Diagnostic", 0, 0, true, false},
+    {CMD_PROBLEM_DETAILS, "analysis.problemDetails", "Problems/View Details", 0, 0, true, false},
     {CMD_DATABASE, "analysis.compilationDirectory", "&Tools/&Compilation Database...", 0, 0, false, false},
     {CMD_BUILD_PROFILE, "project.buildProfile", "&Project/Build &Configuration...", 0},
     {CMD_BUILD_TARGET, "project.target", "&Project/Build &Target...", 0},

@@ -15,6 +15,8 @@ bool App::commandAvailable(Cmd command) {
     return fileTreeCommandAvailable(command == CMD_CUT ? CMD_TREE_CUT :
                                     command == CMD_COPY ? CMD_TREE_COPY : CMD_TREE_PASTE);
   if (command == CMD_NEXT_PROBLEM || command == CMD_PREV_PROBLEM) return !shown.empty();
+  if (command == CMD_COPY_PROBLEM || command == CMD_PROBLEM_DETAILS)
+    return body->problems->visible_r() && current() && problemAt(body->problems->value());
   for (const auto &spec : commandSpecs())
     if (spec.command == command) return !spec.needsDocument || current();
   return false;

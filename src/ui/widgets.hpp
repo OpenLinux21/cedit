@@ -150,6 +150,16 @@ public:
   }
 };
 
+class DiagnosticBrowser : public Problems {
+public:
+  using Problems::Problems;
+  std::function<void(int, bool)> onContext;
+  int handle(int event) override;
+
+private:
+  int pointerRow();
+};
+
 static const int PAD = 6, MENU_H = 28, STATUS_H = 26, TAB_H = 28, HEADER_H = 26;
 
 enum class BottomPane { None, Problems, Build, Terminal };

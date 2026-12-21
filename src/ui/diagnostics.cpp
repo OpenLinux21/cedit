@@ -1,5 +1,38 @@
 #include "app.hpp"
 
+#include <FL/Fl_Menu_Button.H>
+
+namespace {
+const char *severityLabel(Level level) {
+  return level == Level::Error ? tr("Error") : level == Level::Warning ? tr("Warning") : tr("Note");
+}
+}
+
+int DiagnosticBrowser::pointerRow() {
+  int X, Y, W, H;
+  bbox(X, Y, W, H);
+  if (!Fl::event_inside(X, Y, W, H)) return 0;
+  auto *item = find_item(Fl::event_y());
+  return item ? lineno(item) : 0;
+}
+
+int DiagnosticBrowser::handle(int event) {
+  if (event == FL_PUSH && Fl::event_button() == FL_RIGHT_MOUSE) {
+    if (const int row = pointerRow(); row > 1 && onContext) onContext(row, true);
+    return 1;
+  }
+  if (event == FL_KEYBOARD && (Fl::event_key() == FL_Menu ||
+      (Fl::event_key() == FL_F + 10 && Fl::event_state(FL_SHIFT | FL_CTRL | FL_ALT | FL_META) == FL_SHIFT))) {
+    if (!appKey() && onContext) onContext(value(), false);
+    return 1;
+  }
+  const bool click = event == FL_RELEASE && Fl::event_button() == FL_LEFT_MOUSE &&
+                     Fl::event_is_click() && value() > 1 && pointerRow() == value();
+  const int handled = Problems::handle(event);
+  if (click) do_callback();
+  return handled;
+}
+
 void App::checkTimer(void *p) { static_cast<App *>(p)->runCheck(); }
 
 void App::scheduleCheck() {
@@ -60,7 +93,7 @@ static const char *analysisMessage(const Doc &doc) {
 }
 
 void App::refreshProblems() {
-  Fl_Hold_Browser *b = body->problems;
+  auto *b = body->problems;
   b->clear();
   shown.clear();
   Doc *d = current();
@@ -72,11 +105,11 @@ void App::refreshProblems() {
       b->add(("@." + std::string(tr("Info")) + "\t\t\t@." + message).c_str());
     else
       for (const Diag &g : d->diags) {
-        const char *level = g.level == Level::Error ? tr("Error") : g.level == Level::Warning ? tr("Warning") : tr("Note");
+        const char *level = severityLabel(g.level);
         int color = g.level == Level::Error ? FL_RED : g.level == Level::Warning ? fl_rgb_color(150, 90, 0) : FL_FOREGROUND_COLOR;
         std::string msg = g.message;
-          std::replace(msg.begin(), msg.end(), '\t', ' ');
-          std::replace(msg.begin(), msg.end(), '\n', ' ');
+        std::replace(msg.begin(), msg.end(), '\t', ' ');
+        std::replace(msg.begin(), msg.end(), '\n', ' ');
         if (!g.file.empty()) msg = "[" + u8(g.file.filename()) + "] " + msg;
         std::string row = "@C" + std::to_string(color) + "@." + level + "\t@." +
                           (g.line ? std::to_string(g.line) : "") + "\t@." +
@@ -95,14 +128,86 @@ void App::refreshProblems() {
   updateStatus();
 }
 
+const Diag *App::problemAt(int row) const {
+  const int index = row - 2; // row 1 is the header
+  return index >= 0 && index < static_cast<int>(shown.size()) ? &shown[index] : nullptr;
+}
+
 void App::problemClicked() {
-  int i = body->problems->value() - 2; // row 1 is the header
-  if (i < 0 || i >= static_cast<int>(shown.size())) return;
-  Diag g = shown[i];
+  const auto *selected = problemAt(body->problems->value());
+  if (!selected || selected->line < 1) return;
+  const Diag g = *selected;
   if (!g.file.empty() && !openFile(g.file)) return;
-  Doc *d = current();
-  if (!d || g.line < 1) return;
-  jumpTo(*d, g.line, g.col);
+  if (auto *d = current()) jumpTo(*d, g.line, g.col);
+}
+
+std::string App::selectedProblemText() {
+  auto *browser = body->problems;
+  const auto *diagnostic = problemAt(browser->value());
+  const auto *doc = current();
+  if (!browser->visible_r() || !doc || !diagnostic) return {};
+  std::string location = diagnostic->file.empty()
+                           ? (doc->path.empty() ? doc->name() : u8(doc->path))
+                           : u8(diagnostic->file);
+  if (diagnostic->line > 0) {
+    location += ':' + std::to_string(diagnostic->line);
+    if (diagnostic->col > 0) location += ':' + std::to_string(diagnostic->col);
+  }
+  return location + ": " + severityLabel(diagnostic->level) + '\n' + diagnostic->message;
+}
+
+void App::problemMenu(int row, bool pointer) {
+  if (!problemAt(row)) return;
+  auto *browser = body->problems;
+  browser->value(row);
+  browser->take_focus();
+  // The popup runs an event loop; diagnostics may be replaced while it is open.
+  auto text = selectedProblemText();
+  if (text.empty()) return;
+
+  auto *group = Fl_Group::current();
+  Fl_Group::current(nullptr);
+  Fl_Menu_Button popup(0, 0, 0, 0);
+  Fl_Group::current(group);
+  popup.color(uiColor(MenuBg));
+  popup.selection_color(browser->selection_color());
+  for (const auto &spec : commandSpecs()) {
+    if (spec.command != CMD_COPY_PROBLEM && spec.command != CMD_PROBLEM_DETAILS) continue;
+    popup.add(commandLabel(spec).c_str(), bindings.shortcut(spec.command), nullptr,
+              reinterpret_cast<void *>(static_cast<intptr_t>(spec.command)));
+  }
+  const int x = pointer ? Fl::event_x() : browser->x() + PAD;
+  const int y = pointer ? Fl::event_y() : browser->y() + PAD;
+  if (const auto *picked = popup.menu()->pulldown(x, y, 0, 0, nullptr, &popup))
+    command(static_cast<Cmd>(reinterpret_cast<intptr_t>(picked->user_data())), std::move(text));
+}
+
+void App::problemAction(Cmd action, const std::string &text) {
+  if (action == CMD_COPY_PROBLEM) {
+    Fl::copy(text.data(), static_cast<int>(text.size()), 1);
+    return;
+  }
+
+  Fl_Text_Buffer buffer;
+  buffer.text(text.c_str());
+  Fl_Double_Window dialog(700, 360, tr("Diagnostic Details"));
+  Fl_Text_Display details(12, 12, 676, 294);
+  details.buffer(&buffer);
+  details.wrap_mode(Fl_Text_Display::WRAP_AT_BOUNDS, 0);
+  details.textfont(font);
+  details.textsize(fontSize);
+  colorTextDisplay(details);
+  Fl_Return_Button close(588, 318, 100, 30, tr("Close"));
+  close.callback([](Fl_Widget *, void *data) { static_cast<Fl_Window *>(data)->hide(); }, &dialog);
+  dialog.end();
+  dialog.resizable(details);
+  dialog.size_range(360, 200);
+  dialog.set_modal();
+  auto *previous = Fl::focus();
+  dialog.show();
+  close.take_focus();
+  while (dialog.shown()) Fl::wait();
+  if (previous && previous->visible_r()) previous->take_focus();
 }
 
 void App::jumpTo(Doc &d, int line, int col) {

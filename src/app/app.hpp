@@ -83,7 +83,7 @@ public:
 
   void setToggle(Cmd c, bool on);
 
-  void command(Cmd c);
+  void command(Cmd c, std::string problemText = {});
   bool commandAvailable(Cmd c);
   void commandPalette(CommandList mode = CommandList::Run);
   void quickOpen();
@@ -181,6 +181,11 @@ public:
   void refreshProblems();
 
   void problemClicked();
+
+  const Diag *problemAt(int row) const;
+  std::string selectedProblemText();
+  void problemMenu(int row, bool pointer);
+  void problemAction(Cmd command, const std::string &text);
 
   void jumpTo(Doc &d, int line, int col);
 

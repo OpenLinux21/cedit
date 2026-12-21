@@ -34,7 +34,8 @@ void App::build() {
                              tr("Open a file from the workspace tree or the File menu."));
   body->hsplit = new Splitter(false);
   body->header = new Fl_Button(0, 0, 10, 10);
-  body->problems = new Problems(0, 0, 10, 10);
+  auto *problems = new DiagnosticBrowser(0, 0, 10, 10);
+  body->problems = problems;
   body->treeW = settings.treeWidth;
   body->panelH = settings.panelHeight;
   body->collapsed = settings.panelCollapsed;
@@ -92,10 +93,11 @@ void App::build() {
   body->header->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->togglePanel(); }, this);
 
   static int columns[] = {76, 60, 50, 0};
-  body->problems->column_widths(columns);
-  body->problems->column_char('\t');
-  body->problems->when(FL_WHEN_RELEASE_ALWAYS);
-  body->problems->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->problemClicked(); }, this);
+  problems->column_widths(columns);
+  problems->column_char('\t');
+  problems->when(FL_WHEN_NEVER);
+  problems->callback([](Fl_Widget *, void *p) { static_cast<App *>(p)->problemClicked(); }, this);
+  problems->onContext = [this](int row, bool pointer) { problemMenu(row, pointer); };
 
   buildFindDialog();
   Fl::add_timeout(0.06, projectTimer, this);
@@ -138,7 +140,12 @@ void App::setToggle(Cmd c, bool on) {
   }
 }
 
-void App::command(Cmd c) {
+void App::command(Cmd c, std::string problemText) {
+  if (c == CMD_COPY_PROBLEM || c == CMD_PROBLEM_DETAILS) {
+    if (problemText.empty()) problemText = selectedProblemText();
+    if (!problemText.empty()) problemAction(c, problemText);
+    return;
+  }
   if (!commandAvailable(c)) return;
   if (treeCommand(c)) {
     fileTreeCommand(c);
