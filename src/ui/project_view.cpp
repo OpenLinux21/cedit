@@ -228,9 +228,12 @@ void App::projectTimer(void *data) {
         if (app.projectBusy) app.appendTaskOutput(tr(event.text.c_str()), event.location);
         break;
       case project::Event::Kind::Metadata: {
-        const auto old = app.projectModel ? app.projectModel->database : fs::path{};
+        const auto old = app.projectModel;
         app.projectModel = event.model;
-        if (!app.customCompilationDirectory && event.model->database != old) app.configureAnalysis();
+        if (!app.customCompilationDirectory &&
+            (!old || event.model->database != old->database ||
+             event.model->configuration != old->configuration))
+          app.configureAnalysis();
         break;
       }
       case project::Event::Kind::Finished:

@@ -257,6 +257,47 @@ void languageTest(const fs::path &root, bool serverAvailable) {
   }
 }
 
+void databaseTest(const fs::path &root) {
+  const auto source = root / "src" / "owner.cpp";
+  const auto header = root / "headers" / "unrelated name.h";
+  const auto directory = root / "build";
+  const auto database = directory / "compile_commands.json";
+  write(source, "#include \"unrelated name.h\"\nint main() { return 0; }\n");
+  write(header, "#include <profile.hpp>\nint choice = PROFILE_VALUE;\n");
+  write(root / "type one" / "profile.hpp", "#define PROFILE_VALUE 42\n");
+  write(root / "type two" / "profile.hpp", "#define PROFILE_VALUE 24\n");
+  const std::string args = "clang++ -std=c++20 -I ../headers -I ";
+  const auto first = args + "\"../type one\" -c ../src/owner.cpp";
+  const auto swapped = args + "\"../type two\" -DSECOND_PROFILE=1 -c ../src/owner.cpp";
+  auto configure = [&](const std::string &command) {
+    const nlohmann::json entry{{"directory", "."}, {"file", "../src/owner.cpp"}, {"command", command}};
+    std::string error;
+    require(writeFile(database, nlohmann::json::array({entry}).dump(), error), "atomically update database");
+  };
+  fs::create_directories(directory);
+  configure(first);
+  AnalysisFixture fixture;
+  fixture.analysis.workspace(root, directory);
+  const std::string sourceText = "#include \"unrelated name.h\"\nint main() { return choice; }\n";
+  fixture.analysis.analyze({1, 1, source, SourceLanguage::Cpp, sourceText});
+  for (const auto &result : fixture.wait(1, 1))
+    if (!result.hasStyles) require(result.diagnostics.empty(), "relative command and include search path");
+  const std::string headerText = "#include <profile.hpp>\n#ifndef SECOND_PROFILE\n"
+                                 "#error profile is not second\n#endif\nint choice = PROFILE_VALUE;\n";
+  const auto macro = headerText.find("PROFILE_VALUE");
+  fixture.analysis.analyze({2, 1, header, SourceLanguage::C, headerText});
+  for (const auto &result : fixture.wait(2, 1)) {
+    if (result.hasStyles) require(result.styles.at(macro) == Macro, "libclang uses including TU for a .h file");
+    else require(result.diagnostics.size() == 1 && result.diagnostics[0].line == 3,
+                 "clangd uses the same header command");
+  }
+  configure(swapped);
+  for (const auto &result : fixture.wait(2, 1)) {
+    if (result.hasStyles) require(result.styles.at(macro) == Macro, "updated libclang command preserves project macros");
+    else require(result.diagnostics.empty(), "clangd refreshes an open header after an external database change");
+  }
+}
+
 std::vector<project::Event> waitForJob(project::Jobs &jobs, std::function<void(const project::Event &)> onEvent = {}) {
   const auto deadline = std::chrono::steady_clock::now() + 10s;
   std::vector<project::Event> collected;
@@ -354,6 +395,7 @@ int main(int argc, char **argv) {
     TestDirectory directory;
     if (test == "settings") settingsTest(directory.root);
     else if (test == "project") projectTest(directory.root);
+    else if (test == "database") databaseTest(directory.root);
     else if (test == "language" || test == "missing-clangd") languageTest(directory.root, test == "language");
     else throw std::runtime_error("unknown test case");
     return 0;

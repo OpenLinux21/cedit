@@ -61,6 +61,8 @@ struct ClangdSession::State {
   struct Document {
     SourceSnapshot source;
     std::string uri;
+    std::optional<CompileCommand> command;
+    bool commandChanged = false;
     int version = 0;
   };
   fs::path root, compilationDirectory;
@@ -109,6 +111,14 @@ struct ClangdSession::State {
   }
 
   bool publish(Document &doc) {
+    if (doc.commandChanged && doc.command) {
+      const Json command = {{"workingDirectory", u8(doc.command->directory)},
+                            {"compilationCommand", doc.command->arguments}};
+      if (!notify("workspace/didChangeConfiguration",
+                  {{"settings", {{"compilationDatabaseChanges", {{u8(doc.source.path), command}}}}}}))
+        return false;
+      doc.commandChanged = false;
+    }
     const int nextVersion = ++version;
     Json identity = {{"uri", doc.uri}, {"version", nextVersion}};
     bool sent;
@@ -223,7 +233,7 @@ ClangdSession::~ClangdSession() {
   }
 }
 
-void ClangdSession::update(SourceSnapshot source) {
+void ClangdSession::update(SourceSnapshot source, std::optional<CompileCommand> command) {
   auto &s = *state;
   // Keep the remaining JSON and transport cost bounded independently of the editor file limit.
   if (source.text.size() > 2 * 1024 * 1024) {
@@ -246,6 +256,10 @@ void ClangdSession::update(SourceSnapshot source) {
     return;
   }
   auto &document = s.documents[source.id];
+  if (!document.command || !command || !(*document.command == *command)) {
+    document.command = std::move(command);
+    document.commandChanged = document.command.has_value();
+  }
   document.source = std::move(source);
   document.uri = std::move(uri);
   if (s.initialized && !s.publish(document)) s.fail();

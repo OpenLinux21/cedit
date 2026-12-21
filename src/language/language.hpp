@@ -41,7 +41,7 @@ class LanguageAnalysis {
 public:
   explicit LanguageAnalysis(std::function<void()> wake);
   ~LanguageAnalysis();
-  void workspace(fs::path root, fs::path compilationDirectory);
+  void workspace(fs::path root, fs::path compilationDirectory, std::string configuration = {});
   void analyze(SourceSnapshot snapshot);
   void close(int id);
   std::vector<AnalysisResult> take();

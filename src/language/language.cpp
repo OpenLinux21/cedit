@@ -12,7 +12,8 @@
 #include <thread>
 #include <utility>
 
-std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index);
+std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index, const CompileCommand *command,
+                        std::vector<fs::path> &includes);
 
 SourceLanguage sourceLanguage(const fs::path &path) {
   if (path.empty()) return SourceLanguage::C;
@@ -28,7 +29,7 @@ SourceLanguage sourceLanguage(const fs::path &path) {
 }
 
 struct LanguageAnalysis::State {
-  struct Workspace { fs::path root, database; };
+  struct Workspace { fs::path root, database; std::string configuration; };
   std::mutex mutex;
   std::condition_variable changed;
   bool stopped = false;
@@ -56,8 +57,31 @@ struct LanguageAnalysis::State {
   }
 
   void run() {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
     std::unique_ptr<ClangdSession> clangd;
     CXIndex index = nullptr;
+    CompilationIndex database;
+    Workspace active;
+    std::map<int, SourceSnapshot> open;
+    std::map<int, std::optional<CompileCommand>> applied;
+    auto nextCheck = Clock::now();
+    auto parse = [&](const SourceSnapshot &snapshot) {
+      const auto command = database.command(snapshot.path);
+      applied[snapshot.id] = command;
+      AnalysisResult coloring{snapshot.id, snapshot.revision, {}, {}, AnalysisStatus::Pending, true};
+      constexpr size_t coloringLimit = 1024 * 1024;
+      if (snapshot.text.size() <= coloringLimit) {
+        if (!index) index = clang_createIndex(1, 0);
+        std::vector<fs::path> includes;
+        coloring.styles = clangStyles(snapshot, index, command ? &*command : nullptr, includes);
+        if (command) database.recordIncludes(snapshot.path, includes);
+      }
+      std::vector<AnalysisResult> styles;
+      styles.push_back(std::move(coloring));
+      deliver(std::move(styles));
+      clangd->update(snapshot, command);
+    };
     for (;;) {
       std::optional<Workspace> workspace;
       std::optional<SourceSnapshot> snapshot;
@@ -65,28 +89,60 @@ struct LanguageAnalysis::State {
       {
         std::unique_lock lock(mutex);
         auto ready = [&] { return stopped || newWorkspace || pending || !closed.empty(); };
-        if (clangd && clangd->needsPolling()) changed.wait_for(lock, std::chrono::milliseconds(40), ready);
+        if (clangd && clangd->needsPolling()) changed.wait_for(lock, 40ms, ready);
+        else if (!open.empty()) changed.wait_until(lock, nextCheck, ready);
         else changed.wait(lock, ready);
         if (stopped) break;
         workspace = std::exchange(newWorkspace, std::nullopt);
         snapshot = std::exchange(pending, std::nullopt);
         closing.swap(closed);
       }
-      if (workspace)
-        clangd = std::make_unique<ClangdSession>(std::move(workspace->root), std::move(workspace->database));
+      if (workspace) {
+        active = std::move(*workspace);
+        database.workspace(active.root, active.database, active.configuration);
+        clangd = std::make_unique<ClangdSession>(active.root, active.database);
+        open.clear();
+        applied.clear();
+      }
       if (!clangd) continue;
-      for (int id : closing) clangd->close(id);
-      if (snapshot && snapshot->language != SourceLanguage::None) {
-        AnalysisResult coloring{snapshot->id, snapshot->revision, {}, {}, AnalysisStatus::Pending, true};
-        constexpr size_t coloringLimit = 1024 * 1024;
-        if (snapshot->text.size() <= coloringLimit) {
-          if (!index) index = clang_createIndex(1, 0);
-          coloring.styles = clangStyles(*snapshot, index);
+      for (int id : closing) {
+        open.erase(id);
+        applied.erase(id);
+        clangd->close(id);
+      }
+      if (snapshot && (snapshot->language == SourceLanguage::None || closing.count(snapshot->id)))
+        snapshot.reset();
+      bool refreshed = false;
+      if (snapshot) refreshed = database.refresh(snapshot->path);
+      if (Clock::now() >= nextCheck) {
+        nextCheck = Clock::now() + 750ms;
+        for (const auto &[id, source] : open)
+          refreshed = database.refresh(source.path) || refreshed;
+      }
+      // Re-create the overlay on a database update so removed entries cannot
+      // survive and results from the previous clangd session are discarded.
+      if (refreshed && !open.empty()) {
+        clangd = std::make_unique<ClangdSession>(active.root, active.database);
+        for (const auto &[id, source] : open) {
+          if (!snapshot || snapshot->id != id) parse(source);
         }
-        std::vector<AnalysisResult> styles;
-        styles.push_back(std::move(coloring));
-        deliver(std::move(styles));
-        clangd->update(std::move(*snapshot));
+      }
+      if (snapshot) {
+        const auto id = snapshot->id;
+        parse(*snapshot);
+        if (snapshot->text.size() <= 2 * 1024 * 1024) open[id] = std::move(*snapshot);
+        else {
+          open.erase(id);
+          applied.erase(id);
+        }
+        // A newly parsed source may establish a better command for an open header.
+        for (const auto &[otherId, source] : open) {
+          if (otherId == id) continue;
+          const auto previous = applied.find(otherId);
+          const auto command = database.command(source.path);
+          if (previous != applied.end() && command && (!previous->second || !(*previous->second == *command)))
+            parse(source);
+        }
       }
       deliver(clangd->poll());
     }
@@ -100,10 +156,11 @@ LanguageAnalysis::LanguageAnalysis(std::function<void()> wake)
 
 LanguageAnalysis::~LanguageAnalysis() { stop(); }
 
-void LanguageAnalysis::workspace(fs::path root, fs::path compilationDirectory) {
+void LanguageAnalysis::workspace(fs::path root, fs::path compilationDirectory, std::string configuration) {
   {
     std::lock_guard lock(state->mutex);
-    state->newWorkspace = State::Workspace{std::move(root), std::move(compilationDirectory)};
+    state->newWorkspace = State::Workspace{std::move(root), std::move(compilationDirectory),
+                                           std::move(configuration)};
     state->pending.reset();
     state->results.clear();
   }

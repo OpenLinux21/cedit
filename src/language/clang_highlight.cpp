@@ -1,5 +1,5 @@
 #include "highlight.hpp"
-#include "language.hpp"
+#include "compilation_index.hpp"
 
 #include <clang-c/Index.h>
 
@@ -37,23 +37,49 @@ SyntaxStyle identifierStyle(CXCursor cursor) {
 }
 }
 
-std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index) {
+std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index, const CompileCommand *command,
+                        std::vector<fs::path> &includes) {
   const bool cpp = snapshot.language == SourceLanguage::Cpp;
-  const char *name = cpp ? "buffer.cpp" : "buffer.c";
-  const char *args[] = {"-x", cpp ? "c++" : "c", cpp ? "-std=c++20" : "-std=c17",
-                        "-nostdinc", "-ferror-limit=1"};
-  CXUnsavedFile unsaved{name, snapshot.text.data(), static_cast<unsigned long>(snapshot.text.size())};
+  const auto name = command ? u8(snapshot.path) : cpp ? "buffer.cpp" : "buffer.c";
+  CXUnsavedFile unsaved{name.c_str(), snapshot.text.data(), static_cast<unsigned long>(snapshot.text.size())};
   CXTranslationUnit tu = nullptr;
   // Parse bodies so references and local types get the same coloring as declarations.
-  auto flags = CXTranslationUnit_SingleFileParse | CXTranslationUnit_DetailedPreprocessingRecord |
-               CXTranslationUnit_KeepGoing;
+  const auto flags = CXTranslationUnit_DetailedPreprocessingRecord | CXTranslationUnit_KeepGoing;
   std::string styles;
   // Keep the fallback lexer's distinctions for header names and directives.
   lexC(snapshot.text, styles);
-  if (clang_parseTranslationUnit2(index, name, args, 5, &unsaved, 1, flags, &tu) != CXError_Success)
-    return styles;
+  if (command) {
+    const auto cwd = "-working-directory=" + u8(command->directory);
+    std::vector<const char *> args{command->arguments.front().c_str(), cwd.c_str()};
+    for (size_t i = 1; i < command->arguments.size(); ++i)
+      args.push_back(command->arguments[i].c_str());
+    if (clang_parseTranslationUnit2FullArgv(index, nullptr, args.data(), static_cast<int>(args.size()),
+                                           &unsaved, 1, flags, &tu) != CXError_Success) {
+      std::vector<fs::path> ignored;
+      return clangStyles(snapshot, index, nullptr, ignored);
+    }
+    struct InclusionContext {
+      const fs::path &directory;
+      std::vector<fs::path> &files;
+    } context{command->directory, includes};
+    clang_getInclusions(tu, [](CXFile file, CXSourceLocation *stack, unsigned depth, CXClientData data) {
+      if (!depth) return;
+      auto name = clang_getFileName(file);
+      auto &target = *static_cast<InclusionContext *>(data);
+      if (const char *path = clang_getCString(name); path && target.files.size() < 2048 &&
+          !clang_Location_isInSystemHeader(stack[0]))
+        target.files.push_back((target.directory / fromU8(path)).lexically_normal());
+      clang_disposeString(name);
+    }, &context);
+  } else {
+    const char *args[] = {"-x", cpp ? "c++" : "c", cpp ? "-std=c++20" : "-std=c17",
+                          "-nostdinc", "-ferror-limit=1"};
+    if (clang_parseTranslationUnit2(index, name.c_str(), args, 5, &unsaved, 1,
+                                   flags | CXTranslationUnit_SingleFileParse, &tu) != CXError_Success)
+      return styles;
+  }
 
-  CXFile file = clang_getFile(tu, name);
+  CXFile file = clang_getFile(tu, name.c_str());
   if (file) {
     auto range = clang_getRange(clang_getLocationForOffset(tu, file, 0),
                                 clang_getLocationForOffset(tu, file, static_cast<unsigned>(styles.size())));

@@ -255,6 +255,7 @@ struct Jobs::State {
     discover(id, request.root);
     if (interrupted(id)) return false;
     Model model;
+    model.configuration = request.build.configuration;
     model.tools = tools;
     BuildAdapter *adapter = nullptr;
     for (auto &candidate : adapters) {
@@ -296,8 +297,12 @@ struct Jobs::State {
       if (request.action == Action::Configure ||
           (request.action == Action::CaptureDatabase && model.system == System::CMake))
         success = adapter->configure(request, model, run);
-      else
-        success = adapter->build(request, model, run);
+      else {
+        auto build = request;
+        if (request.action == Action::BuildRun && !request.run.target.empty())
+          build.build.target = request.run.target;
+        success = adapter->build(build, model, run);
+      }
       publish();
       if (!success || request.action != Action::BuildRun) return success;
     }

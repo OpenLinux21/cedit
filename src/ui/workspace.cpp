@@ -141,7 +141,10 @@ void App::configureAnalysis(fs::path directory) {
     compilationDirectory = workspace / "build";
   else
     compilationDirectory.clear();
-  analysis.workspace(workspace, compilationDirectory);
+  const auto configuration = !customCompilationDirectory && projectModel &&
+                             projectModel->system == project::System::CMake
+                           ? projectModel->configuration : std::string{};
+  analysis.workspace(workspace, compilationDirectory, configuration);
   for (auto &doc : docs) {
     ++doc->rev;
     doc->diags.clear();

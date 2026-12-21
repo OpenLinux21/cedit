@@ -1,13 +1,13 @@
 #pragma once
 
-#include "language.hpp"
+#include "compilation_index.hpp"
 
 // Worker-thread interface. A session owns one clangd process and its document versions.
 class ClangdSession {
 public:
   ClangdSession(fs::path root, fs::path compilationDirectory);
   ~ClangdSession();
-  void update(SourceSnapshot snapshot);
+  void update(SourceSnapshot snapshot, std::optional<CompileCommand> command);
   void close(int id);
   std::vector<AnalysisResult> poll();
   bool needsPolling() const;

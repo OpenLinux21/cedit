@@ -49,6 +49,7 @@ struct Target {
 
 struct Model {
   System system = System::Auto;
+  std::string configuration;
   Capabilities capabilities;
   std::vector<Target> targets;
   fs::path database;
