@@ -1,25 +1,8 @@
 #include "app.hpp"
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-#else
-#include <csignal>
-#endif
+#include "startup.hpp"
 
 int main(int argc, char **argv) {
-  std::string arg;
-#ifdef _WIN32
-  (void)argc;
-  (void)argv;
-  int wargc = 0;
-  if (LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
-    if (wargc > 1) arg = u8(fs::path(wargv[1]));
-    LocalFree(wargv);
-  }
-#else
-  if (argc > 1) arg = argv[1];
-  signal(SIGPIPE, SIG_IGN);
-#endif
+  const auto arg = initialPath(argc, argv);
 
   Fl::scheme("base");
   Fl::background(229, 232, 237);
@@ -37,7 +20,7 @@ int main(int argc, char **argv) {
   const auto cwd = fs::current_path(ec);
   fs::path start = cwd, file;
   if (!arg.empty()) {
-    start = fs::absolute(fromU8(arg), ec);
+    start = fs::absolute(arg, ec);
     if (fs::is_regular_file(start, ec)) {
       file = start;
       start = file.parent_path();

@@ -1,0 +1,12 @@
+add_executable(cedit_tests)
+target_sources(cedit_tests PRIVATE cedit_tests.cpp)
+target_link_libraries(cedit_tests PRIVATE cedit_support nlohmann_json::nlohmann_json Threads::Threads)
+
+add_test(NAME settings-and-commands COMMAND cedit_tests settings)
+find_program(CEDIT_CLANGD clangd)
+if(CEDIT_CLANGD)
+    add_test(NAME clangd-and-libclang COMMAND cedit_tests language)
+    set_tests_properties(clangd-and-libclang PROPERTIES TIMEOUT 20)
+endif()
+add_test(NAME editing-without-clangd COMMAND cedit_tests missing-clangd)
+set_tests_properties(editing-without-clangd PROPERTIES TIMEOUT 10)

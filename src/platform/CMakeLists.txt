@@ -1,0 +1,8 @@
+target_include_directories(cedit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_sources(cedit PRIVATE startup.hpp)
+if(WIN32)
+    target_sources(cedit PRIVATE startup_windows.cpp)
+    target_link_libraries(cedit PRIVATE shell32)
+else()
+    target_sources(cedit PRIVATE startup_posix.cpp)
+endif()
