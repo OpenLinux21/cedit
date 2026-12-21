@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "document_tabs.hpp"
 
 void App::build() {
   activeLocale = setUiLocale(settings.locale);
@@ -18,7 +19,7 @@ void App::build() {
   body = new Body(0, MENU_H + PAD, 1200, 800 - MENU_H - STATUS_H - PAD);
   body->tree = new Tree(0, 0, 10, 10);
   body->vsplit = new Splitter(true);
-  body->tabs = new Fl_Tabs(0, 0, 100, 100);
+  body->tabs = new DocumentTabs(0, 0, 100, 100);
   body->tabs->end();
   body->welcome = new Fl_Box(FL_DOWN_BOX, 0, 0, 10, 10,
                              tr("Open a file from the workspace tree or the File menu."));
