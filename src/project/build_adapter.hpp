@@ -33,6 +33,7 @@ public:
 std::unique_ptr<BuildAdapter> cmakeAdapter();
 std::unique_ptr<BuildAdapter> makeAdapter();
 bool regular(const fs::path &path);
+bool isExecutable(const fs::path &path);
 fs::path resolve(const fs::path &directory, const fs::path &path);
 
 } // namespace project

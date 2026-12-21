@@ -38,7 +38,7 @@ public:
   }
   Capabilities capabilities(const Model &model) const override {
     const bool make = static_cast<bool>(model.tools.at("make"));
-    return {false, make, false, make && static_cast<bool>(model.tools.at("bear")), false};
+    return {false, make, false, make && static_cast<bool>(model.tools.at("bear")), make};
   }
 
   void inspect(const Request &request, Model &model) override {
@@ -46,8 +46,13 @@ public:
     const auto root = request.root / "compile_commands.json";
     model.database = regular(output) ? output : regular(root) ? root : fs::path{};
     if (indexedRoot == request.root && indexedDirectory == directory(request) &&
-        indexedConfig == request.build.configuration)
-      model.targets = indexedTargets;
+        indexedConfig == request.build.configuration) {
+      if (model.revision != revision) model.targets = indexedTargets;
+      model.revision = revision;
+    } else {
+      model.targets.clear();
+      model.revision = 0;
+    }
   }
 
   bool configure(const Request &request, Model &model, const Execute &execute) override {
@@ -82,6 +87,7 @@ public:
     indexedRoot = request.root;
     indexedDirectory = directory(request);
     indexedConfig = request.build.configuration;
+    ++revision;
     indexedTargets.clear();
     for (const auto &name : names) {
       Target target;
@@ -89,6 +95,7 @@ public:
       target.sourceDirectory = request.root;
       indexedTargets.push_back(std::move(target));
     }
+    updateArtifacts(request);
     inspect(request, model);
     return true;
   }
@@ -100,23 +107,25 @@ public:
         return false;
       command.arguments.push_back(request.build.target);
     }
-    if (request.action != Action::CaptureDatabase) {
+    const bool forced = request.action == Action::CaptureDatabase;
+    const auto output = command.directory / "compile_commands.json";
+    const auto &bear = model.tools.at("bear");
+    if (!bear || (!forced && (regular(output) || regular(request.root / "compile_commands.json")))) {
+      if (forced) return false;
       const bool ok = execute(command, true).success;
+      if (ok) updateArtifacts(request);
       inspect(request, model);
       return ok;
     }
-    const auto &bear = model.tools.at("bear");
-    if (!bear) return false;
-    const auto output = command.directory / "compile_commands.json";
     const auto captureId = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto temporary = command.directory /
                            ("compile_commands.cedit-" + std::to_string(captureId) + ".json");
-    // Force recipes for this explicit capture only and publish the database on success.
+    // Keep normal builds incremental. An explicit refresh captures even up-to-date files.
     const auto mode = bear.version.find(" 2.") != std::string::npos ? "-o" : "--output";
     std::vector<std::string> arguments{u8(bear.program), mode, u8(temporary)};
     if (mode == std::string("--output")) arguments.push_back("--");
     arguments.insert(arguments.end(), command.arguments.begin(), command.arguments.end());
-    arguments.push_back("-B");
+    if (forced) arguments.push_back("-B");
     command.arguments = std::move(arguments);
     std::error_code error;
     const bool captured = execute(command, true).success;
@@ -125,18 +134,32 @@ public:
     input.close();
     const bool ok = captured && entries.is_array() && !entries.empty();
     if (ok) fs::rename(temporary, output, error);
-    if (!ok || error) {
-      fs::remove(temporary, error);
-      return false;
-    }
+    const bool published = ok && !error;
+    if (!published) fs::remove(temporary, error);
+    if (captured) updateArtifacts(request);
     inspect(request, model);
-    return true;
+    return captured && (!forced || published);
   }
 
 private:
   fs::path indexedRoot, indexedDirectory;
   std::string indexedConfig;
   std::vector<Target> indexedTargets;
+  unsigned long revision = 0;
+
+  void updateArtifacts(const Request &request) {
+    if (indexedRoot != request.root || indexedDirectory != directory(request) ||
+        indexedConfig != request.build.configuration) return;
+    for (auto &target : indexedTargets) {
+      const auto candidate = resolve(indexedDirectory, fromU8(target.name));
+      const auto runnable = isExecutable(candidate);
+      if (runnable == !target.artifacts.empty()) continue;
+      if (runnable) target.artifacts = {candidate};
+      else target.artifacts.clear();
+      target.type = runnable ? "EXECUTABLE" : "";
+      ++revision;
+    }
+  }
 };
 } // namespace
 

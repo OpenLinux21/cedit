@@ -1,20 +1,12 @@
 #include "file_io.hpp"
 #include "i18n.hpp"
+#include "native_files.hpp"
 #include <FL/fl_utf8.h>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
-#ifdef _WIN32
-#include <windows.h>
-#include <io.h>
-#include <process.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#else
-#include <unistd.h>
-#endif
 
 std::string u8(const fs::path &p) { return p.u8string(); }
 fs::path fromU8(const std::string &s) { return fs::u8path(s); }
@@ -118,32 +110,16 @@ bool writeFile(const fs::path &path, const std::string &data, std::string &err) 
     if (fs::is_directory(target, ec)) { err = tr("Target is a directory"); return false; }
     if (fl_access(u8(target).c_str(), 2) != 0) { err = tr("File is read-only or not writable"); return false; }
   }
-  fs::path tmp = target;
-#ifdef _WIN32
-  tmp += ".tmp-" + std::to_string(_getpid()) + "-" + std::to_string(GetTickCount64());
-  const int fd = _wopen(tmp.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
-                        _S_IREAD | _S_IWRITE);
-  FILE *f = fd < 0 ? nullptr : _fdopen(fd, "wb");
-  if (!f && fd >= 0) _close(fd);
-#else
-  auto name = u8(target) + ".tmp-XXXXXX";
-  const int fd = mkstemp(name.data());
-  tmp = fromU8(name);
-  FILE *f = fd < 0 ? nullptr : fdopen(fd, "wb");
-  if (!f && fd >= 0) close(fd);
-#endif
+  fs::path tmp;
+  FILE *f = openTemporaryFile(target, tmp);
   if (!f) {
     err = message("Cannot create temporary file: {0}", {std::strerror(errno)});
-    if (fd >= 0) fs::remove(tmp, ec);
+    if (!tmp.empty()) fs::remove(tmp, ec);
     return false;
   }
   bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
   ok = std::fflush(f) == 0 && ok;
-#ifdef _WIN32
-  ok = _commit(_fileno(f)) == 0 && ok;
-#else
-  ok = fsync(fileno(f)) == 0 && ok;
-#endif
+  ok = syncFile(f) && ok;
   int saved = errno;
   ok = std::fclose(f) == 0 && ok;
   if (!ok) {
@@ -155,19 +131,9 @@ bool writeFile(const fs::path &path, const std::string &data, std::string &err) 
     fs::file_status st = fs::status(target, ec);
     if (!ec) fs::permissions(tmp, st.permissions(), ec);
   }
-#ifdef _WIN32
-  if (!MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(),
-                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-    err = message("Cannot replace target file (Windows error {0})", {std::to_string(GetLastError())});
+  if (!replaceFile(tmp, target, err)) {
     fs::remove(tmp, ec);
     return false;
   }
-#else
-  if (std::rename(tmp.c_str(), target.c_str()) != 0) {
-    err = message("Cannot replace target file: {0}", {std::strerror(errno)});
-    fs::remove(tmp, ec);
-    return false;
-  }
-#endif
   return true;
 }

@@ -77,7 +77,7 @@ public:
   void chooseDatabase();
   void configureAnalysis(fs::path directory = {});
   project::Request projectRequest(project::Action action);
-  void inspectProject();
+  void inspectProject(bool profileChanged = false);
   void projectCommand(Cmd command);
   void debugCommand(Cmd command);
   void debugEvents();

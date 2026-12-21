@@ -37,6 +37,14 @@ Json replyObject(const fs::path &reply, const std::string &name) {
   return load(reply / file);
 }
 
+Json profileSettings(const Request &request) {
+  const auto &profile = request.build;
+  return {{"root", u8(request.root)}, {"configuration", profile.configuration},
+          {"generator", profile.generator}, {"preset", profile.preset},
+          {"cc", profile.cCompiler}, {"cxx", profile.cxxCompiler},
+          {"toolchain", u8(profile.toolchain)}, {"variables", profile.variables}};
+}
+
 class CMake final : public BuildAdapter {
 public:
   System system() const override { return System::CMake; }
@@ -51,18 +59,31 @@ public:
     model.database = regular(directory / "compile_commands.json")
                        ? directory / "compile_commands.json" : fs::path{};
     const auto reply = directory / ".cmake/api/v1/reply";
-    const auto index = replyIndex(reply);
-    if (index.empty()) return;
+    std::error_code error;
+    const auto stamp = fs::last_write_time(reply, error);
+    if (reply != cachedReply || stamp != cachedStamp) {
+      cachedReply = reply;
+      cachedStamp = stamp;
+      latestIndex = error ? fs::path{} : replyIndex(reply);
+    }
+    const auto &index = latestIndex;
+    if (index.empty()) {
+      model.targets.clear();
+      model.revision = 0;
+      return;
+    }
     if (index != cachedIndex || cachedConfiguration != request.build.configuration) {
       try {
         loadTargets(reply, index, request);
         cachedIndex = index;
         cachedConfiguration = request.build.configuration;
+        ++revision;
       } catch (const Json::exception &) {
         return;
       }
     }
-    model.targets = targets;
+    if (model.revision != revision) model.targets = targets;
+    model.revision = revision;
     model.capabilities.compileDatabase = exportsDatabase;
   }
 
@@ -86,14 +107,21 @@ public:
     if (!profile.cxxCompiler.empty()) args.push_back("-DCMAKE_CXX_COMPILER=" + profile.cxxCompiler);
     for (const auto &[name, value] : profile.variables) args.push_back("-D" + name + "=" + value);
     const bool ok = execute(command, true).success;
-    if (ok) inspect(request, model);
+    if (ok) {
+      std::string error;
+      if (!writeFile(directory / ".cmake/api/v1/cedit-profile.json", profileSettings(request).dump(), error))
+        return false;
+      // Re-read the reply even when the filesystem uses coarse timestamps.
+      cachedReply.clear();
+      inspect(request, model);
+    }
     return ok;
   }
 
   bool build(const Request &request, Model &model, const Execute &execute) override {
     const auto directory = buildDirectory(request);
     if ((!regular(directory / "CMakeCache.txt") ||
-         !regular(directory / ".cmake/api/v1/query/codemodel-v2")) &&
+         load(directory / ".cmake/api/v1/cedit-profile.json") != profileSettings(request)) &&
         !configure(request, model, execute))
       return false;
     Command command{{u8(model.tools.at("cmake").program), "--build", u8(directory),
@@ -109,10 +137,13 @@ public:
 
 private:
   fs::path cachedIndex;
+  fs::path cachedReply, latestIndex;
+  fs::file_time_type cachedStamp{};
   std::string cachedConfiguration;
   bool exportsDatabase = false;
   std::vector<Target> targets;
   std::map<fs::path, Target> cachedTargets;
+  unsigned long revision = 0;
 
   void loadTargets(const fs::path &reply, const fs::path &index, const Request &request) {
     const auto contents = load(index);
@@ -128,6 +159,7 @@ private:
     for (const auto &configuration : codemodel.at("configurations")) {
       const auto name = configuration.at("name").get<std::string>();
       if (!name.empty() && name != request.build.configuration) continue;
+      const auto &projects = configuration.at("projects");
       for (const auto &entry : configuration.at("targets")) {
         const auto filename = entry.at("jsonFile").get<std::string>();
         const auto key = reply / fromU8(filename);
@@ -143,6 +175,7 @@ private:
         target.id = json.at("id").get<std::string>();
         target.name = json.at("name").get<std::string>();
         target.type = json.at("type").get<std::string>();
+        target.project = projects.at(entry.at("projectIndex").get<size_t>()).at("name").get<std::string>();
         target.sourceDirectory = resolve(source, fromU8(json.at("paths").at("source").get<std::string>()));
         for (const auto &dependency : json.value("dependencies", Json::array()))
           target.dependencies.push_back(dependency.at("id").get<std::string>());

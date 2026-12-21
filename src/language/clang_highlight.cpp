@@ -1,5 +1,5 @@
 #include "highlight.hpp"
-#include "compilation_index.hpp"
+#include "clang_highlight.hpp"
 
 #include <clang-c/Index.h>
 
@@ -37,27 +37,68 @@ SyntaxStyle identifierStyle(CXCursor cursor) {
 }
 }
 
-std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index, const CompileCommand *command,
-                        std::vector<fs::path> &includes) {
+struct ClangHighlighter::State {
+  CXIndex index = nullptr;
+  CXTranslationUnit tu = nullptr;
+  int document = 0;
+  std::string name;
+  std::optional<CompileCommand> command;
+
+  ~State() {
+    reset();
+    if (index) clang_disposeIndex(index);
+  }
+
+  void reset() {
+    if (tu) clang_disposeTranslationUnit(tu);
+    tu = nullptr;
+    command.reset();
+  }
+};
+
+ClangHighlighter::ClangHighlighter() : state(std::make_unique<State>()) {}
+ClangHighlighter::~ClangHighlighter() = default;
+void ClangHighlighter::reset() { state->reset(); }
+
+std::string ClangHighlighter::styles(const SourceSnapshot &snapshot,
+                                     const std::optional<CompileCommand> &command,
+                                     std::vector<fs::path> &includes) {
+  auto &cache = *state;
+  if (!cache.index) cache.index = clang_createIndex(1, 0);
   const bool cpp = snapshot.language == SourceLanguage::Cpp;
   const auto name = command ? u8(snapshot.path) : cpp ? "buffer.cpp" : "buffer.c";
   CXUnsavedFile unsaved{name.c_str(), snapshot.text.data(), static_cast<unsigned long>(snapshot.text.size())};
-  CXTranslationUnit tu = nullptr;
   // Parse bodies so references and local types get the same coloring as declarations.
   const auto flags = CXTranslationUnit_DetailedPreprocessingRecord | CXTranslationUnit_KeepGoing;
   std::string styles;
   // Keep the fallback lexer's distinctions for header names and directives.
   lexC(snapshot.text, styles);
-  if (command) {
+  if (cache.tu && (cache.document != snapshot.id || cache.name != name || !(cache.command == command) ||
+      clang_reparseTranslationUnit(cache.tu, 1, &unsaved, clang_defaultReparseOptions(cache.tu)) != 0))
+    cache.reset();
+
+  if (!cache.tu && command) {
     const auto cwd = "-working-directory=" + u8(command->directory);
     std::vector<const char *> args{command->arguments.front().c_str(), cwd.c_str()};
     for (size_t i = 1; i < command->arguments.size(); ++i)
       args.push_back(command->arguments[i].c_str());
-    if (clang_parseTranslationUnit2FullArgv(index, nullptr, args.data(), static_cast<int>(args.size()),
-                                           &unsaved, 1, flags, &tu) != CXError_Success) {
-      std::vector<fs::path> ignored;
-      return clangStyles(snapshot, index, nullptr, ignored);
-    }
+    if (clang_parseTranslationUnit2FullArgv(cache.index, nullptr, args.data(), static_cast<int>(args.size()),
+                                           &unsaved, 1, flags | CXTranslationUnit_PrecompiledPreamble,
+                                           &cache.tu) != CXError_Success)
+      return this->styles(snapshot, std::nullopt, includes);
+  }
+  if (!cache.tu) {
+    const char *args[] = {"-x", cpp ? "c++" : "c", cpp ? "-std=c++20" : "-std=c17",
+                          "-nostdinc", "-ferror-limit=1"};
+    if (clang_parseTranslationUnit2(cache.index, name.c_str(), args, 5, &unsaved, 1,
+                                   flags | CXTranslationUnit_SingleFileParse, &cache.tu) != CXError_Success)
+      return styles;
+  }
+  cache.document = snapshot.id;
+  cache.name = name;
+  cache.command = command;
+  const auto tu = cache.tu;
+  if (command) {
     struct InclusionContext {
       const fs::path &directory;
       std::vector<fs::path> &files;
@@ -71,12 +112,6 @@ std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index, const Com
         target.files.push_back((target.directory / fromU8(path)).lexically_normal());
       clang_disposeString(name);
     }, &context);
-  } else {
-    const char *args[] = {"-x", cpp ? "c++" : "c", cpp ? "-std=c++20" : "-std=c17",
-                          "-nostdinc", "-ferror-limit=1"};
-    if (clang_parseTranslationUnit2(index, name.c_str(), args, 5, &unsaved, 1,
-                                   flags | CXTranslationUnit_SingleFileParse, &tu) != CXError_Success)
-      return styles;
   }
 
   CXFile file = clang_getFile(tu, name.c_str());
@@ -123,6 +158,5 @@ std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index, const Com
     }
     clang_disposeTokens(tu, tokens, count);
   }
-  clang_disposeTranslationUnit(tu);
   return styles;
 }

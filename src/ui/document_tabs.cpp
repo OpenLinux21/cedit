@@ -31,7 +31,7 @@ void DocumentTabs::draw_tab(int left, int next, int width, int height, Fl_Widget
 
 int DocumentTabs::hit_close(Fl_Widget *page, int eventX, int eventY) {
   const int index = find(page);
-  if (index >= tab_count || tab_flags[index] || !hit_tabs_area(eventX, eventY) ||
+  if (index < 0 || index >= tab_count || tab_flags[index] || !hit_tabs_area(eventX, eventY) ||
       hit_overflow_menu(eventX, eventY))
     return 0;
   const int right = x() + tab_offset + tab_pos[index] + tab_width[index];

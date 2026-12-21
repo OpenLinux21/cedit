@@ -71,7 +71,8 @@ void editBuildProfile(App &app) {
                              {{1, "Debug", {}}, {2, "Release", {}}});
   if (!selected) return;
   const std::string name = *selected == 1 ? "Debug" : "Release";
-  auto profile = settings.builds[name];
+  const auto saved = settings.builds.find(name);
+  auto profile = saved == settings.builds.end() ? project::BuildProfile{} : saved->second;
   profile.configuration = name;
   ProfileDialog dialog(tr("Build Configuration"));
   auto *system = new Fl_Choice(220, dialog.nextY, 388, 27, tr("Build system"));
@@ -103,7 +104,7 @@ void editBuildProfile(App &app) {
   }
   settings.builds[name] = std::move(profile);
   settings.configuration = name;
-  app.inspectProject();
+  app.inspectProject(true);
 }
 
 void editRunProfile(App &app) {
@@ -151,17 +152,20 @@ void editRunProfile(App &app) {
 } // namespace
 
 project::Request App::projectRequest(project::Action action) {
-  auto &settings = profiles(*this);
-  auto build = settings.builds[settings.configuration];
-  build.configuration = settings.configuration;
-  const auto run = settings.runs.find(settings.runProfile);
+  const auto saved = settings.projects.find(u8(workspace));
+  if (saved == settings.projects.end()) return {workspace, {}, {}, action};
+  const auto &preferences = saved->second;
+  const auto buildProfile = preferences.builds.find(preferences.configuration);
+  auto build = buildProfile == preferences.builds.end() ? project::BuildProfile{} : buildProfile->second;
+  build.configuration = preferences.configuration;
+  const auto run = preferences.runs.find(preferences.runProfile);
   return {workspace, std::move(build),
-          run == settings.runs.end() ? project::RunProfile{} : run->second, action};
+          run == preferences.runs.end() ? project::RunProfile{} : run->second, action};
 }
 
-void App::inspectProject() {
+void App::inspectProject(bool profileChanged) {
   projectBusy = false;
-  if (projectModel && !projectModel->database.empty() && !customCompilationDirectory) {
+  if (profileChanged && projectModel && !projectModel->database.empty() && !customCompilationDirectory) {
     projectModel.reset();
     configureAnalysis();
   }
@@ -229,7 +233,14 @@ void App::projectTimer(void *data) {
   for (const auto &event : app.projectJobs.take()) {
     switch (event.kind) {
       case project::Event::Kind::Output:
-        if (app.projectBusy) app.appendTaskOutput(tr(event.text.c_str()), event.location);
+        if (app.projectBusy) {
+          std::istringstream lines(event.text);
+          std::string line;
+          while (std::getline(lines, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            app.appendTaskOutput(tr(line.c_str()), event.location);
+          }
+        }
         break;
       case project::Event::Kind::Metadata: {
         const auto old = app.projectModel;
@@ -241,6 +252,7 @@ void App::projectTimer(void *data) {
         break;
       }
       case project::Event::Kind::Finished:
+        if (!event.success || event.cancelled) launch.reset();
         if (app.projectBusy) {
           const auto status = event.cancelled ? tr("Task cancelled") :
                               event.success ? tr("Task succeeded") : tr("Task failed");
@@ -289,7 +301,9 @@ void App::projectCommand(Cmd command) {
       for (const auto &target : model->targets) names[target.id] = target.name;
       for (size_t i = 0; i < model->targets.size(); ++i) {
         const auto &target = model->targets[i];
-        auto detail = target.type;
+        auto detail = target.project.empty() ? target.type : target.project + ": " + target.type;
+        const auto directory = target.sourceDirectory.lexically_relative(workspace);
+        if (!directory.empty() && directory != ".") detail += " — " + u8(directory);
         for (const auto &dependency : target.dependencies)
           detail += " " + (names.count(dependency) ? names.at(dependency) : dependency);
         rows.push_back({static_cast<int>(i + 1), target.name, std::move(detail)});

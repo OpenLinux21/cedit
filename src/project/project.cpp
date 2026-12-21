@@ -24,7 +24,6 @@ fs::path resolve(const fs::path &directory, const fs::path &path) {
   return path.empty() ? directory : (directory / path).lexically_normal();
 }
 
-namespace {
 bool isExecutable(const fs::path &file) {
   std::error_code error;
   const auto status = fs::status(file, error);
@@ -37,6 +36,7 @@ bool isExecutable(const fs::path &file) {
 #endif
 }
 
+namespace {
 fs::path findTool(const std::string &name) {
   const char *path = std::getenv("PATH");
   if (!path) return {};
@@ -108,6 +108,11 @@ struct Jobs::State {
   std::vector<std::unique_ptr<BuildAdapter>> adapters;
   std::map<std::string, Tool> tools;
   std::thread worker;
+  struct Metadata {
+    std::shared_ptr<const Model> model;
+    BuildAdapter *adapter = nullptr;
+  };
+  Metadata last;
 
   State() {
     adapters.push_back(cmakeAdapter());
@@ -177,6 +182,9 @@ struct Jobs::State {
       if (log) {
         consume(outLine, out);
         consume(errLine, err);
+        // A prompt without a newline must be visible while the program waits for input.
+        if (acceptsInput && !outLine.empty()) line(std::exchange(outLine, {}));
+        if (acceptsInput && !errLine.empty()) line(std::exchange(errLine, {}));
       } else {
         if (result.output.size() + out.size() > 64 * 1024 * 1024) {
           process.terminate(true);
@@ -239,6 +247,12 @@ struct Jobs::State {
                                         "-ex", "quit"}, root, {}}, false, false, 3s);
           if (!mi.success || version.output.find("GNU gdb") == std::string::npos) tool.version.clear();
         }
+        if (std::string_view(name) == "bear" && tool) {
+          const auto help = execute(id, {{u8(tool.program), "--help"}, root, {}}, false, false, 3s);
+          if (!help.success || (help.output.find("--output") == std::string::npos &&
+                                help.output.find("-o ") == std::string::npos))
+            tool.version.clear();
+        }
         if (std::string_view(name) == "cmake" && tool) {
           const auto caps = execute(id, {{u8(tool.program), "-E", "capabilities"}, root, {}}, false, false, 3s);
           const auto json = nlohmann::json::parse(caps.output, nullptr, false);
@@ -276,6 +290,7 @@ struct Jobs::State {
     auto publish = [&] {
       Event event{Event::Kind::Metadata};
       event.model = std::make_shared<Model>(model);
+      last = {event.model, adapter};
       post(id, std::move(event));
     };
     publish();
@@ -337,17 +352,46 @@ struct Jobs::State {
   }
 
   void loop() {
+    using namespace std::chrono_literals;
+    Request request;
+    unsigned long id = 0;
     for (;;) {
-      Request request;
-      unsigned long id;
+      bool refresh = false;
       {
         std::unique_lock lock(mutex);
-        changed.wait(lock, [&] { return stopped || waiting.has_value(); });
+        const auto ready = [&] { return stopped || waiting.has_value(); };
+        if (last.adapter) refresh = !changed.wait_for(lock, 2s, ready);
+        else changed.wait(lock, ready);
         if (stopped) return;
-        request = std::move(*waiting);
-        waiting.reset();
-        id = generation;
+        if (!refresh) {
+          request = std::move(*waiting);
+          waiting.reset();
+          id = generation;
+        }
       }
+      if (refresh) {
+        try {
+          Model model;
+          model.system = last.model->system;
+          model.configuration = last.model->configuration;
+          model.revision = last.model->revision;
+          model.tools = last.model->tools;
+          model.capabilities = last.adapter->capabilities(model);
+          last.adapter->inspect(request, model);
+          if (model.revision != last.model->revision || model.database != last.model->database) {
+            if (model.revision == last.model->revision) model.targets = last.model->targets;
+            Event event{Event::Kind::Metadata};
+            event.model = std::make_shared<Model>(std::move(model));
+            last.model = event.model;
+            post(id, std::move(event));
+          }
+        } catch (const std::exception &) {
+          // A concurrent external configure can replace the File API replies.
+          // Keep the last published metadata and retry on the next tick.
+        }
+        continue;
+      }
+      last = {};
       const auto start = Clock::now();
       Event event{Event::Kind::Finished};
       try {

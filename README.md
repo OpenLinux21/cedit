@@ -22,17 +22,40 @@ ctest --test-dir build --output-on-failure
 You can also pass a source file. With no argument, cedit opens the last
 accessible workspace or the current directory.
 
-For project-specific include paths, macros and language standards, configure
-the project with a generator that exports a compilation database:
+Use `cmake --install build --prefix /path/to/prefix` to install, or
+`cpack --config build/CPackConfig.cmake -B build` to create a runtime archive.
+The archive uses the system's shared libraries.
 
-```sh
-cmake -S /path/to/workspace -B /path/to/workspace/build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-```
+## Project builds and debugging
 
-cedit uses clangd's normal discovery and detects a `build/compile_commands.json`
-when there is no database in the workspace root. Use **Compilation Database**
-in the command palette to select another directory or return to automatic
-discovery. clangd can also analyze standalone source files.
+Open the project root as a workspace. cedit recognizes CMake and GNU Make,
+preferring CMake when both are present. **Project → Build Configuration**
+selects Debug or Release and sets the build directory, target, toolchain and
+build variables independently of **Run Profiles**.
+
+- **CMake:** configure once to load targets, sources, dependencies and artifacts
+  from the CMake File API. By default cedit uses `.cedit/build/Debug` and
+  `.cedit/build/Release`. Select Ninja or a Makefiles generator to export a
+  compilation database. Set a different build directory when changing an
+  existing directory's generator or switching to an incompatible toolchain.
+- **GNU Make:** use **Configure or Enumerate Targets** to query Make's own
+  database. With Bear on `PATH`, builds capture compilation commands if no
+  database exists. **Refresh Compilation Database** forces recipes for a new
+  capture and preserves the previous database on failure. Build variables, including `CONFIG=Debug` or
+  `CONFIG=Release`, take effect only if the Makefile uses them. Use a separate
+  output directory if the project supports one, or clean between incompatible
+  configs. For targets where the output differs from the target name, set the
+  executable path in a run profile.
+- A named **Run Profile** can supply a target or executable path, a working
+  directory, one argument per line, and environment overrides. **Build and
+  Run** starts the program after a successful incremental build. The task log
+  shows stdout/stderr, elapsed time and exit status; select a compiler message
+  to open its source location. Use **Cancel Task** to stop the task.
+- **Debug → Build and Debug** uses the active run profile and GDB/MI. Use a build
+  with debug symbols. Toggle breakpoints in the editor, use the Debug menu to
+  pause, continue or step, and inspect the call stack and locals when paused.
+  The task log accepts program input. Integrated GDB terminals require a POSIX
+  platform; GDB must be on `PATH`.
 
 ## Keyboard
 
@@ -45,6 +68,11 @@ discovery. clangd can also analyze standalone source files.
 | Next / previous diagnostic | `F8` / `Shift+F8` |
 | Show / hide problems | `Ctrl+J` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Close tab | `Ctrl+W` |
+| Build / build and run | `F9` / `Ctrl+F9` |
+| Build and debug | `Shift+F9` |
+| Toggle breakpoint / continue | `Ctrl+F8` / `Ctrl+F10` |
+| Step over / into / out | `F10` / `F11` / `Shift+F11` |
 | Show shortcuts | `F1` |
 
 Use the arrow keys to select items, `Enter` to open or run, and `Esc` to
@@ -55,13 +83,21 @@ commands are also available from the command palette.
 
 ## Analysis and settings
 
-libclang colors tokens from the current buffer using single-file parsing.
-clangd handles project-aware errors and warnings from a single subprocess
-with background indexing off. Editing and token coloring work without
-clangd. For large buffers, token coloring is skipped above 1 MiB and
-diagnostics above 2 MiB.
+libclang colors tokens from the current buffer. It shares the active project's
+compilation commands with clangd, including working directories, include paths,
+macros and language modes. Headers use an observed including source file when
+available, then nearby matching sources. Open files are reanalyzed when the
+database changes. Use **Compilation Database** in the command palette to
+override discovery, or to return to the active build or a workspace database in
+the root or `build/`.
+
+clangd handles errors and warnings in a single subprocess with background
+indexing off. Editing and fallback token coloring work without clangd, a build
+tool or a database. Token coloring is skipped above 1 MiB and diagnostics above
+2 MiB.
 
 On Linux, cedit saves preferences to `$XDG_CONFIG_HOME/cedit/settings.json`
 and session state to `$XDG_STATE_HOME/cedit/session.json`. The defaults are
 `~/.config` and `~/.local/state` respectively. The interface language menu
-currently offers English (US), and unavailable locales fall back to `en_US`.
+offers English (US) and Chinese (Simplified); unavailable locales fall back to
+`en_US`.

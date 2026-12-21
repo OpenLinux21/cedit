@@ -1,5 +1,6 @@
 #include "settings.hpp"
 #include "i18n.hpp"
+#include "native_files.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -10,32 +11,6 @@
 
 namespace {
 using Json = nlohmann::json;
-
-fs::path absoluteEnvironment(const char *name) {
-#ifdef _WIN32
-  std::wstring key = fs::path(name).wstring();
-  const wchar_t *value = _wgetenv(key.c_str());
-  const fs::path path = value ? fs::path(value) : fs::path();
-#else
-  const char *value = std::getenv(name);
-  const auto path = value ? fromU8(value) : fs::path();
-#endif
-  return path.is_absolute() ? path : fs::path{};
-}
-
-fs::path userDirectory(bool state) {
-  auto home = absoluteEnvironment(state ? "XDG_STATE_HOME" : "XDG_CONFIG_HOME");
-  if (!home.empty()) return home / "cedit";
-#ifdef _WIN32
-  home = absoluteEnvironment(state ? "LOCALAPPDATA" : "APPDATA");
-  if (!home.empty()) return home / "cedit";
-  home = absoluteEnvironment("USERPROFILE");
-#else
-  home = absoluteEnvironment("HOME");
-#endif
-  if (home.empty()) return {};
-  return home / (state ? ".local/state" : ".config") / "cedit";
-}
 
 Json readJson(const fs::path &directory, const char *name) {
   if (directory.empty()) return Json::object();

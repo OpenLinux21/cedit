@@ -1,8 +1,7 @@
 #include "language.hpp"
 
 #include "clangd_session.hpp"
-
-#include <clang-c/Index.h>
+#include "clang_highlight.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -11,9 +10,6 @@
 #include <set>
 #include <thread>
 #include <utility>
-
-std::string clangStyles(const SourceSnapshot &snapshot, CXIndex index, const CompileCommand *command,
-                        std::vector<fs::path> &includes);
 
 SourceLanguage sourceLanguage(const fs::path &path) {
   if (path.empty()) return SourceLanguage::C;
@@ -60,7 +56,7 @@ struct LanguageAnalysis::State {
     using namespace std::chrono_literals;
     using Clock = std::chrono::steady_clock;
     std::unique_ptr<ClangdSession> clangd;
-    CXIndex index = nullptr;
+    ClangHighlighter highlighter;
     CompilationIndex database;
     Workspace active;
     std::map<int, SourceSnapshot> open;
@@ -72,9 +68,8 @@ struct LanguageAnalysis::State {
       AnalysisResult coloring{snapshot.id, snapshot.revision, {}, {}, AnalysisStatus::Pending, true};
       constexpr size_t coloringLimit = 1024 * 1024;
       if (snapshot.text.size() <= coloringLimit) {
-        if (!index) index = clang_createIndex(1, 0);
         std::vector<fs::path> includes;
-        coloring.styles = clangStyles(snapshot, index, command ? &*command : nullptr, includes);
+        coloring.styles = highlighter.styles(snapshot, command, includes);
         if (command) database.recordIncludes(snapshot.path, includes);
       }
       std::vector<AnalysisResult> styles;
@@ -100,6 +95,7 @@ struct LanguageAnalysis::State {
       if (workspace) {
         active = std::move(*workspace);
         database.workspace(active.root, active.database, active.configuration);
+        highlighter.reset();
         clangd = std::make_unique<ClangdSession>(active.root, active.database);
         open.clear();
         applied.clear();
@@ -123,6 +119,7 @@ struct LanguageAnalysis::State {
       // survive and results from the previous clangd session are discarded.
       if (refreshed && !open.empty()) {
         clangd = std::make_unique<ClangdSession>(active.root, active.database);
+        highlighter.reset();
         for (const auto &[id, source] : open) {
           if (!snapshot || snapshot->id != id) parse(source);
         }
@@ -147,7 +144,6 @@ struct LanguageAnalysis::State {
       deliver(clangd->poll());
     }
     clangd.reset();
-    if (index) clang_disposeIndex(index);
   }
 };
 

@@ -318,7 +318,8 @@ void projectTest(const fs::path &root) {
   const auto cmake = root / "cmake project";
   write(cmake / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(example C)\n"
                                  "add_library(value STATIC value.c)\nadd_executable(app main.c)\n"
-                                 "target_link_libraries(app PRIVATE value)\n");
+                                 "target_link_libraries(app PRIVATE value)\n"
+                                 "target_compile_definitions(app PRIVATE ${PROFILE_FLAGS})\n");
   write(cmake / "value.c", "int value(void) { return 7; }\n");
   write(cmake / "main.c", "#include <stdio.h>\n#include <stdlib.h>\nint value(void);\n"
         "int main(int argc, char **argv) { printf(\"%d %s %s\\n\", value(), argv[argc-1], getenv(\"TEST_MODE\")); }\n");
@@ -345,11 +346,26 @@ void projectTest(const fs::path &root) {
   request.action = project::Action::Build;
   jobs.submit(request);
   require(waitForJob(jobs).back().success, "second build reuses CMake build directory");
+  request.build.variables["PROFILE_FLAGS"] = "CHANGED_PROFILE";
+  jobs.submit(request);
+  require(waitForJob(jobs).back().success, "updated CMake settings regenerate an existing build");
+  std::ifstream updated(metadata->model->database);
+  require(nlohmann::json::parse(updated).dump().find("CHANGED_PROFILE") != std::string::npos,
+          "updated compile definition appears in the database");
   request.build.configuration = "Release";
   request.action = project::Action::Configure;
   jobs.submit(request);
   require(waitForJob(jobs).back().success && fs::is_regular_file(cmake / ".cedit/build/Release/CMakeCache.txt"),
           "Debug and Release use separate directories");
+  fs::remove(cmake / ".cedit/build/Release/compile_commands.json");
+  bool removedDatabase = false;
+  const auto changed = std::chrono::steady_clock::now() + 4s;
+  while (!removedDatabase && std::chrono::steady_clock::now() < changed) {
+    for (const auto &event : jobs.take())
+      if (event.model && event.model->database.empty()) removedDatabase = true;
+    std::this_thread::sleep_for(20ms);
+  }
+  require(removedDatabase, "background model notices an externally removed compilation database");
 
   const auto make = root / "make project";
   write(make / "Makefile", "all: named\nnamed:\n\t@echo make-output\n"
@@ -468,7 +484,7 @@ void bearTest(const fs::path &root) {
   project::Jobs jobs;
   project::Request request;
   request.root = root;
-  request.action = project::Action::CaptureDatabase;
+  request.action = project::Action::Build;
   jobs.submit(request);
   const auto events = waitForJob(jobs);
   if (!events.back().success)
@@ -479,6 +495,7 @@ void bearTest(const fs::path &root) {
   require(commands.is_array() && commands.size() == 1 &&
           commands[0].dump().find("-DTEST_CAPTURE") != std::string::npos, "Bear database has compile arguments");
   write(root / "source.c", "#error failed\n");
+  request.action = project::Action::CaptureDatabase;
   jobs.submit(request);
   require(!waitForJob(jobs).back().success, "failed Bear capture reports failure");
   std::ifstream previous(root / "compile_commands.json");

@@ -41,7 +41,7 @@ struct Tool {
 };
 
 struct Target {
-  std::string id, name, type;
+  std::string id, name, type, project;
   fs::path sourceDirectory;
   std::vector<std::string> dependencies;
   std::vector<fs::path> sources, artifacts;
@@ -54,6 +54,7 @@ struct Model {
   std::vector<Target> targets;
   fs::path database;
   std::map<std::string, Tool> tools;
+  unsigned long revision = 0;
 };
 
 struct Location {

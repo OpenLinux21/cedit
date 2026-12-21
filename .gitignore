@@ -1,4 +1,5 @@
 /build/
 /build-*/
 /.cache/
+/.cedit/
 /compile_commands.json
