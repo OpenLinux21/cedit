@@ -35,8 +35,7 @@ void App::findInFiles() {
 
   using namespace std::chrono_literals;
   const auto root = workspace;
-  const auto cached = std::chrono::steady_clock::now() - quickIndexedAt <= 5s
-      ? indexedFiles : nullptr;
+  const auto cached = freshFileIndex();
   workspace_files::TextSearch result;
   bool started = false;
   const auto loader = [&]() -> std::optional<PickerResults> {
@@ -70,15 +69,37 @@ void App::findInFiles() {
   if (started) *cancelTextSearch = true;
   if (!selected || workspace != root) return;
   const auto &match = result.matches[static_cast<size_t>(*selected)];
-  if (!openFile(match.file)) return;
-  auto *doc = current();
-  if (!doc) return;
-  jumpTo(*doc, match.line, match.column);
-  const int begin = doc->editor->sourceCursor();
-  const int available = doc->text->line_end(begin) - begin;
-  if (text.size() <= static_cast<size_t>(available)) {
-    const int end = begin + static_cast<int>(text.size());
-    std::unique_ptr<char, decltype(&std::free)> candidate(doc->text->text_range(begin, end), std::free);
-    if (text == candidate.get()) doc->editor->selectSource(begin, end);
+  Doc *doc = nullptr;
+  for (const auto &candidate : docs)
+    if (!candidate->path.empty() && samePath(candidate->path, match.file)) {
+      doc = candidate.get();
+      break;
+    }
+  if (!doc) {
+    if (!openFile(match.file)) return;
+    doc = current();
   }
+  if (!doc) return;
+  std::error_code status;
+  const auto stamp = fs::last_write_time(doc->path, status);
+  if (!doc->modified && !status && stamp == doc->mtime) {
+    const int start = doc->text->skip_lines(0, match.line - 1);
+    const int column = match.column - 1;
+    const int width = doc->text->line_end(start) - start;
+    if (column <= width && text.size() <= static_cast<size_t>(width - column)) {
+      const int begin = start + column, end = begin + static_cast<int>(text.size());
+      if (doc->text->utf8_align(begin) == begin && doc->text->utf8_align(end) == end) {
+        std::unique_ptr<char, decltype(&std::free)> candidate(doc->text->text_range(begin, end), std::free);
+        if (text == candidate.get()) {
+          if (doc != current()) selectDoc(*doc);
+          doc->editor->selectSource(begin, end);
+          doc->editor->take_focus();
+          updateStatus();
+          return;
+        }
+      }
+    }
+  }
+  fl_message_title(tr("Find in Files"));
+  fl_message("%s", tr("The match is out of date. Save any changes and search again."));
 }

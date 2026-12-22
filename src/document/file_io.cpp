@@ -59,8 +59,9 @@ bool samePath(const fs::path &a, const fs::path &b) {
   return fs::absolute(a, ec).lexically_normal() == fs::absolute(b, ec).lexically_normal();
 }
 
-bool readFile(const fs::path &path, FileData &out, std::string &err) {
+bool readFile(const fs::path &path, FileData &out, std::string &err, FileReadIssue *issue) {
   std::error_code ec;
+  if (issue) *issue = FileReadIssue::Unavailable;
   if (!fs::is_regular_file(path, ec)) { err = tr("Not a readable regular file"); return false; }
   FILE *f = fl_fopen(u8(path).c_str(), "rb");
   if (!f) { err = std::strerror(errno); return false; }
@@ -69,14 +70,27 @@ bool readFile(const fs::path &path, FileData &out, std::string &err) {
   size_t n;
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
     data.append(buf, n);
-    if (data.size() > MAX_FILE_SIZE) { std::fclose(f); err = tr("File exceeds the 16 MB limit"); return false; }
+    if (data.size() > MAX_FILE_SIZE) {
+      std::fclose(f);
+      if (issue) *issue = FileReadIssue::TooLarge;
+      err = tr("File exceeds the 16 MB limit");
+      return false;
+    }
   }
   bool bad = std::ferror(f) != 0;
   std::fclose(f);
   if (bad) { err = tr("Error while reading"); return false; }
   if (data.compare(0, 3, "\xEF\xBB\xBF") == 0) { out.bom = true; data.erase(0, 3); }
-  if (data.find('\0') != std::string::npos) { err = tr("File contains NUL bytes (binary or UTF-16); not opened"); return false; }
-  if (!validUtf8(data)) { err = tr("File is not valid UTF-8; not opened to avoid corrupting it"); return false; }
+  if (data.find('\0') != std::string::npos) {
+    if (issue) *issue = FileReadIssue::UnsupportedEncoding;
+    err = tr("File contains NUL bytes (binary or UTF-16); not opened");
+    return false;
+  }
+  if (!validUtf8(data)) {
+    if (issue) *issue = FileReadIssue::UnsupportedEncoding;
+    err = tr("File is not valid UTF-8; not opened to avoid corrupting it");
+    return false;
+  }
 
   size_t lf = 0, crlf = 0;
   for (size_t i = 0; i < data.size(); ++i)

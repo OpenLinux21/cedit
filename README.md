@@ -89,7 +89,8 @@ Use the arrow keys to select items, `Enter` to open or run, and `Esc` to
 close the picker. In the file tree, `Enter` also expands or collapses a directory.
 **Find in Files** searches saved UTF-8 files for exact text and optionally filters
 by part of the workspace-relative path. Git repositories exclude ignored
-untracked files. Use `Enter` or double-click to open a match, and `Esc` to cancel.
+untracked files when Git is available. Save any edits to a file before opening
+its search results. Use `Enter` or double-click to open a match, and `Esc` to cancel.
 The tree follows the active file and shows Git status codes when Git is available.
 Drag editor tabs to reorder them, middle-click to close a tab, or right-click
 for tab actions. Click a directory in the breadcrumb to reveal it in the tree.
@@ -147,4 +148,5 @@ offers English (US) and Chinese (Simplified); unavailable locales fall back to
 
 When reopening the last workspace, cedit restores saved-file tabs, their
 cursor positions and the active tab from the previous clean exit. Missing
-files and unsaved drafts are skipped.
+files and unsaved drafts are skipped. Restore is limited to 64 tabs and 64 MiB
+of source text, with the active file given priority.

@@ -19,6 +19,7 @@ struct FileData {
   bool mixed = false;// mixed line endings; kept as they are
 };
 
-bool readFile(const fs::path &path, FileData &out, std::string &error);
+enum class FileReadIssue { Unavailable, UnsupportedEncoding, TooLarge };
+bool readFile(const fs::path &path, FileData &out, std::string &error, FileReadIssue *issue = nullptr);
 bool writeFile(const fs::path &path, const std::string &data, std::string &error,
                std::optional<fs::file_time_type> expected = {});

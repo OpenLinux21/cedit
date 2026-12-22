@@ -32,17 +32,27 @@ TextSearch searchFiles(const fs::path &root, const FileIndex &index, const std::
     if (!pathFilter.empty() && lowerAscii(u8(relativeTo(file, root))).find(pathFilter) == std::string::npos)
       continue;
     std::error_code status;
-    if (!fs::is_regular_file(fs::symlink_status(file, status))) continue;
+    const auto entry = fs::symlink_status(file, status);
+    if (status) result.incomplete = true;
+    if (!fs::is_regular_file(entry)) continue;
+    if (fs::file_size(file, status) > MAX_FILE_SIZE || status) {
+      result.incomplete = true;
+      continue;
+    }
     FileData data;
     std::string error;
-    if (!readFile(file, data, error)) continue;
+    FileReadIssue issue;
+    if (!readFile(file, data, error, &issue)) {
+      if (issue != FileReadIssue::UnsupportedEncoding) result.incomplete = true;
+      continue;
+    }
     size_t start = 0;
     for (int line = 1; start < data.text.size() && !cancel; ++line) {
       const auto end = data.text.find('\n', start);
       auto content = std::string_view(data.text).substr(start, end == data.text.npos ? end : end - start);
       if (content.ends_with('\r')) content.remove_suffix(1);
       for (size_t column = content.find(text); column != content.npos && !cancel;
-           column = content.find(text, column + text.size())) {
+           column = content.find(text, column + 1)) {
         if (result.matches.size() == limit) {
           result.incomplete = true;
           return result;

@@ -155,6 +155,11 @@ void App::rememberFile(const fs::path &path) {
   if (recent.size() > 32) recent.resize(32);
 }
 
+std::shared_ptr<const workspace_files::FileIndex> App::freshFileIndex() const {
+  using namespace std::chrono_literals;
+  return std::chrono::steady_clock::now() - quickIndexedAt <= 5s ? indexedFiles : nullptr;
+}
+
 void App::quickOpen() {
   using namespace std::chrono_literals;
   using Clock = std::chrono::steady_clock;
@@ -171,8 +176,9 @@ void App::quickOpen() {
       if (inserted) files.push_back(file);
       result.rows.push_back({it->second, u8(file.filename()), u8(file.lexically_relative(workspace))});
     };
-    for (const auto &file : recentFiles) add(file);
     if (index) {
+      for (const auto &file : recentFiles)
+        if (std::binary_search(index->paths.begin(), index->paths.end(), file)) add(file);
       for (const auto &file : index->paths)
         if (!recent.contains(file)) add(file);
       if (index->incomplete) result.notice = tr("Workspace file list is incomplete");
@@ -197,7 +203,7 @@ void App::quickOpen() {
   auto initial = finishScan();
   if (!initial) initial = rowsFor(indexedFiles.get());
   std::function<std::optional<PickerResults>()> loader;
-  if (!indexedFiles || Clock::now() - quickIndexedAt > 5s) {
+  if (!freshFileIndex()) {
     if (!quickIndex.valid()) startScan();
     loader = [&]() -> std::optional<PickerResults> {
       auto result = finishScan();

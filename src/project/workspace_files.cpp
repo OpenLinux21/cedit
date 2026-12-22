@@ -55,6 +55,11 @@ FileIndex indexFiles(const fs::path &root, const std::atomic<bool> &cancel) {
     index.paths.assign(paths.begin(), paths.end());
   } else if (!cancel) {
     std::error_code error;
+    for (auto directory = root; !directory.empty(); directory = directory.parent_path()) {
+      if (fs::exists(directory / ".git", error)) { index.incomplete = true; break; }
+      if (directory == directory.root_path()) break;
+    }
+    error.clear();
     fs::recursive_directory_iterator item(root, fs::directory_options::skip_permission_denied, error), end;
     for (size_t visited = 0; !cancel && !error && item != end; item.increment(error), ++visited) {
       if (visited == limit) { index.incomplete = true; break; }

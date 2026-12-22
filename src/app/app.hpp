@@ -114,6 +114,7 @@ public:
   bool commandAvailable(Cmd c);
   void commandPalette(CommandList mode = CommandList::Run);
   void quickOpen();
+  std::shared_ptr<const workspace_files::FileIndex> freshFileIndex() const;
   void focusPane(int direction);
   void cycleProblem(int direction);
   void chooseDatabase();

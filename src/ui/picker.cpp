@@ -141,7 +141,7 @@ struct Picker {
 std::optional<int> pick(const char *title, std::vector<PickerRow> rows,
                         std::function<std::optional<PickerResults>()> loader,
                         bool rankFiles, std::string notice, const char *loadingLabel) {
-  auto *previous = Fl::focus();
+  Fl_Widget_Tracker previous(Fl::focus());
   Picker picker(title, std::move(rows), static_cast<bool>(loader), rankFiles, std::move(notice),
                 loadingLabel ? loadingLabel : tr("Scanning workspace..."));
   picker.window.show();
@@ -158,6 +158,6 @@ std::optional<int> pick(const char *title, std::vector<PickerRow> rows,
     if (loader) Fl::wait(0.04);
     else Fl::wait();
   }
-  if (previous && previous->visible_r()) previous->take_focus();
+  if (previous.exists() && previous.widget()->visible_r()) previous.widget()->take_focus();
   return picker.selected;
 }

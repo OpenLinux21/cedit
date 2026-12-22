@@ -153,6 +153,13 @@ void workspaceTest(const fs::path &root) {
           matches.matches[0].column == 8 && matches.matches[1].column == 15 &&
           matches.matches[0].preview == "中文 target target",
           "workspace search filters paths and keeps UTF-8 byte columns after BOM and CRLF normalization");
+  write(occupied, "banana");
+  const auto overlapping = searchFiles(workspace, {{occupied}, false}, "ana", {}, cancel);
+  require(overlapping.matches.size() == 2 && overlapping.matches[0].column == 2 && overlapping.matches[1].column == 4,
+          "workspace search includes overlapping exact matches");
+  fs::resize_file(occupied, MAX_FILE_SIZE + 1);
+  require(searchFiles(workspace, {{occupied}, false}, "ana", {}, cancel).incomplete,
+          "oversized files produce an incomplete search notice");
   std::string repeated;
   for (int i = 0; i < 501; ++i) repeated += "target\n";
   write(renamed, repeated);

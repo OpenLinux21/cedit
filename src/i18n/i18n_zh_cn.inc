@@ -320,6 +320,7 @@
 {"Workspace Search Results", "工作区搜索结果"},
 {"Searching workspace...", "正在搜索工作区…"},
 {"Workspace search failed", "工作区搜索失败"},
+{"The match is out of date. Save any changes and search again.", "匹配位置已过期。请保存更改后重新搜索。"},
 {"Search results are incomplete; narrow the search", "搜索结果不完整，请缩小搜索范围"},
 {"Workspace file list is incomplete", "工作区文件列表不完整"},
 {"No matches", "没有匹配项"},
