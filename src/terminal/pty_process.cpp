@@ -82,6 +82,22 @@ bool validEnvKey(std::string_view key) {
   return !key.empty() && key.find('=') == key.npos && key.find('\0') == key.npos;
 }
 
+// Best-effort report from the forked child after execve or chdir failed. Nothing
+// can recover there, so a partial or failed write just ends the attempt. Retries
+// EINTR and partial writes. Uses only async-signal-safe calls, allocates nothing
+// and never throws.
+void writeBestEffort(int fd, const char *data, size_t size) noexcept {
+  while (size > 0) {
+    const ssize_t written = write(fd, data, size);
+    if (written <= 0) {
+      if (written < 0 && errno == EINTR) continue;
+      return; // unrecoverable; the child _exit()s right after anyway
+    }
+    data += written;
+    size -= static_cast<size_t>(written);
+  }
+}
+
 } // namespace
 
 std::filesystem::path userHome() {
@@ -169,10 +185,10 @@ std::string PtyProcess::start(const TerminalSettings &settings, const std::files
     if (chdir(cwd) == 0) {
       execve(program, argv, envp);
       constexpr char failure[] = "cedit: unable to execute shell\r\n";
-      (void)write(STDERR_FILENO, failure, sizeof failure - 1);
+      writeBestEffort(STDERR_FILENO, failure, sizeof failure - 1);
     } else {
       constexpr char failure[] = "cedit: unable to enter terminal directory\r\n";
-      (void)write(STDERR_FILENO, failure, sizeof failure - 1);
+      writeBestEffort(STDERR_FILENO, failure, sizeof failure - 1);
     }
     _exit(127);
   }
