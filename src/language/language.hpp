@@ -13,7 +13,7 @@ SourceLanguage sourceLanguage(const fs::path &path);
 enum class Level { Error, Warning, Note };
 struct Diag {
   Level level;
-  int line, col; // one-based line and UTF-8 byte column
+  int line, col; // one-based line and Unicode character column
   fs::path file; // empty means the current document
   std::string message;
   int begin = -1, end = -1; // UTF-8 byte offsets, with an exclusive end

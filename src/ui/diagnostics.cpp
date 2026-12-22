@@ -140,7 +140,17 @@ void App::problemClicked() {
   if (!selected || selected->line < 1) return;
   const Diag g = *selected;
   if (!g.file.empty() && !openFile(g.file)) return;
-  if (auto *d = current()) jumpTo(*d, g.line, g.col);
+  auto *d = current();
+  if (!d) return;
+  int pos = g.begin;
+  if (!g.file.empty() || pos < 0) {
+    pos = d->text->skip_lines(0, g.line - 1);
+    const int end = d->text->line_end(pos);
+    for (int col = 1; col < g.col && pos < end; ++col) pos = d->text->next_char(pos);
+  }
+  d->editor->selectSource(pos, pos);
+  d->editor->take_focus();
+  updateStatus();
 }
 
 std::string App::selectedProblemText() {

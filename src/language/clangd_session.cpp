@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <map>
@@ -156,8 +157,11 @@ struct ClangdSession::State {
       if (line >= lines.size()) continue;
       const int severity = item.value("severity", 1);
       const auto level = severity == 1 ? Level::Error : severity == 2 ? Level::Warning : Level::Note;
-      const int col = byteColumn(source.text, lines[line], column, utf8);
-      const int first = static_cast<int>(lines[line]) + col - 1;
+      const int first = static_cast<int>(lines[line]) + byteColumn(source.text, lines[line], column, utf8) - 1;
+      const int col = 1 + static_cast<int>(std::count_if(source.text.begin() + lines[line],
+                                                        source.text.begin() + first, [](unsigned char ch) {
+        return (ch & 0xc0) != 0x80; // Count code points, excluding UTF-8 continuation bytes.
+      }));
       const auto &end = range.at("end");
       const auto lastLine = end.at("line").get<size_t>();
       const int last = lastLine < lines.size()
