@@ -32,6 +32,7 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_PASTE, "edit.paste", "&Edit/&Paste", FL_CTRL | 'v', 0, true},
     {CMD_SELECT_ALL, "edit.selectAll", "&Edit/Select &All", FL_CTRL | 'a', FL_MENU_DIVIDER, true},
     {CMD_FIND, "edit.find", "&Edit/&Find...", FL_CTRL | 'f', 0, true},
+    {CMD_FIND_IN_FILES, "edit.findInFiles", "&Edit/Find in Files...", FL_CTRL | FL_ALT | 'f'},
     {CMD_TOGGLE_FOLD, "editor.toggleFold", "&Edit/Toggle Code Fold", FL_CTRL | FL_SHIFT | (FL_F + 12), 0, true},
     {CMD_REPLACE, "edit.replace", "&Edit/&Replace...", FL_CTRL | 'h', 0, true},
     {CMD_GOTO, "edit.goto", "&Edit/&Go to Line...", FL_CTRL | 'g', FL_MENU_DIVIDER, true},

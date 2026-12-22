@@ -18,6 +18,7 @@ bool App::commandAvailable(Cmd command) {
     return doc && doc->language() != SourceLanguage::None;
   }
   switch (command) {
+    case CMD_FIND_IN_FILES: return !workspace.empty();
     case CMD_CANCEL_BUILD: return projectBusy || (debugActive() && debugStatus != debug::Status::Stopping);
     case CMD_BUILD_PROFILE: case CMD_SELECT_BUILD_CONFIGURATION: case CMD_BUILD_TARGET:
     case CMD_CONFIGURE_PROJECT: case CMD_BUILD: case CMD_RUN: case CMD_BUILD_RUN:

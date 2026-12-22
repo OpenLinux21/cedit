@@ -1,6 +1,7 @@
 #include "i18n.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 
 namespace {
@@ -12,7 +13,7 @@ const std::map<std::string_view, Catalog> catalogs{
 #include "i18n_zh_cn.inc"
     }},
 };
-const Catalog *active = &catalogs.at("en_US");
+std::atomic<const Catalog *> active{&catalogs.at("en_US")};
 }
 
 const std::vector<UiLocale> &uiLocales() { return locales; }
@@ -27,8 +28,9 @@ const char *setUiLocale(std::string_view requested) {
 }
 
 const char *tr(const char *key) {
-  auto item = active->find(key);
-  return item == active->end() ? key : item->second;
+  const auto *catalog = active.load();
+  auto item = catalog->find(key);
+  return item == catalog->end() ? key : item->second;
 }
 
 std::string message(const char *key, std::initializer_list<std::string_view> arguments) {

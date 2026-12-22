@@ -6,6 +6,7 @@
 #include "settings.hpp"
 #include "debugger.hpp"
 #include "workspace_files.hpp"
+#include "workspace_search.hpp"
 #include "git_status.hpp"
 
 #include <future>
@@ -69,6 +70,8 @@ public:
   std::shared_ptr<std::atomic<bool>> cancelQuickIndex;
   fs::path quickIndexRoot;
   std::chrono::steady_clock::time_point quickIndexedAt{};
+  std::future<workspace_files::TextSearch> textSearch;
+  std::shared_ptr<std::atomic<bool>> cancelTextSearch;
   std::chrono::steady_clock::time_point gitRefreshDue{};
   unsigned long workspaceGeneration = 0, gitJobGeneration = 0;
   bool treeCut = false;
@@ -257,6 +260,7 @@ public:
   void buildFindDialog();
 
   void showFind(bool replace);
+  void findInFiles();
 
   // Text copy used for matching (case-insensitive folds ASCII only, byte length unchanged)
   std::string searchable(const char *s);

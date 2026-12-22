@@ -6,6 +6,7 @@
 #include "language.hpp"
 #include "settings.hpp"
 #include "workspace_files.hpp"
+#include "workspace_search.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -144,6 +145,22 @@ void workspaceTest(const fs::path &root) {
               "Git index respects .gitignore and lists paths relative to a nested workspace");
     }
   }
+  write(renamed, "\xef\xbb\xbf" "first\r\n中文 target target\r\n");
+  write(occupied, "target excluded");
+  const auto matches = searchFiles(workspace, {{renamed, occupied}, false}, "target", "CPP", cancel);
+  require(!matches.incomplete && matches.matches.size() == 2 &&
+          matches.matches[0].file == renamed && matches.matches[0].line == 2 &&
+          matches.matches[0].column == 8 && matches.matches[1].column == 15 &&
+          matches.matches[0].preview == "中文 target target",
+          "workspace search filters paths and keeps UTF-8 byte columns after BOM and CRLF normalization");
+  std::string repeated;
+  for (int i = 0; i < 501; ++i) repeated += "target\n";
+  write(renamed, repeated);
+  const auto limited = searchFiles(workspace, {{renamed}, false}, "target", {}, cancel);
+  require(limited.incomplete && limited.matches.size() == 500, "workspace search reports truncated matches");
+  const std::atomic<bool> cancelled{true};
+  require(searchFiles(workspace, {{renamed}, false}, "target", {}, cancelled).matches.empty(),
+          "cancelled workspace searches do not visit files");
 }
 
 void settingsTest(const fs::path &root) {

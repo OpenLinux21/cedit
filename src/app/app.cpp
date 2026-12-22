@@ -229,6 +229,7 @@ void App::command(Cmd c, std::string problemText) {
       break;
     case CMD_SELECT_ALL: if (d) { d->editor->unfoldForEdit(); Fl_Text_Editor::kf_select_all(0, d->editor); } break;
     case CMD_FIND: showFind(false); break;
+    case CMD_FIND_IN_FILES: findInFiles(); break;
     case CMD_REPLACE: showFind(true); break;
     case CMD_GOTO: gotoLine(); break;
     case CMD_WRAP:

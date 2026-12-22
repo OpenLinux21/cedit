@@ -68,6 +68,7 @@ build variables independently of **Run Profiles**.
 |---|---|
 | Search and run a command | `Ctrl+Shift+P` |
 | Quick open by name or workspace-relative path | `Ctrl+P` |
+| Find text across workspace files | `Ctrl+Alt+F` |
 | Search symbols in the current C/C++ file | `Ctrl+Alt+O` |
 | Toggle folding at the current block header | `Ctrl+Shift+F12` |
 | Cycle focus through the file tree, editor and visible problems | `F6` / `Shift+F6` |
@@ -85,6 +86,9 @@ build variables independently of **Run Profiles**.
 
 Use the arrow keys to select items, `Enter` to open or run, and `Esc` to
 close the picker. In the file tree, `Enter` also expands or collapses a directory.
+**Find in Files** searches saved UTF-8 files for exact text and optionally filters
+by part of the workspace-relative path. Git repositories exclude ignored
+untracked files. Use `Enter` or double-click to open a match, and `Esc` to cancel.
 The tree follows the active file and shows Git status codes when Git is available.
 Drag editor tabs to reorder them, middle-click to close a tab, or right-click
 for tab actions. Click a directory in the breadcrumb to reveal it in the tree.

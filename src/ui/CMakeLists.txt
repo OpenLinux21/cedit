@@ -1,5 +1,6 @@
 target_sources(cedit PRIVATE appearance.cpp breadcrumb.cpp debug_view.cpp diagnostics.cpp editor_view.cpp editor_folding.cpp find.cpp toolbar.cpp
-    font_dialog.hpp keyboard.cpp preferences.cpp project_view.cpp widgets.hpp workspace.cpp workspace_actions.cpp)
+    font_dialog.hpp keyboard.cpp preferences.cpp project_view.cpp widgets.hpp workspace.cpp workspace_actions.cpp
+    workspace_search_view.cpp)
 target_sources(cedit_support PRIVATE document_tabs.cpp fonts.cpp fonts.hpp palette.cpp palette.hpp picker.cpp picker.hpp)
 target_include_directories(cedit_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 

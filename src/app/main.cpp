@@ -35,6 +35,7 @@ int main(int argc, char **argv) {
 
   int rc = Fl::run();
   if (app.cancelQuickIndex) *app.cancelQuickIndex = true;
+  if (app.cancelTextSearch) *app.cancelTextSearch = true;
   app.shutdownTerminal();
   Fl::remove_timeout(App::projectTimer, &app);
   Fl::remove_timeout(App::treeTimer, &app);
