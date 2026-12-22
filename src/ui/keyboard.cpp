@@ -50,16 +50,16 @@ void App::fileSymbols() {
                       message("Line {0}", {std::to_string(symbols[i].line)})});
     return rows;
   };
-  const auto loader = [this, id, revision, &rowsFor]() -> std::optional<std::vector<PickerRow>> {
+  const auto loader = [this, id, revision, &rowsFor]() -> std::optional<PickerResults> {
     auto *live = byId(id);
-    if (!live || live->rev != revision) return std::vector<PickerRow>{};
-    if (live->structureRev == revision) return rowsFor(live->structure.symbols);
-    if (live->analysisStatus == AnalysisStatus::TooLarge) return std::vector<PickerRow>{};
+    if (!live || live->rev != revision) return PickerResults{};
+    if (live->structureRev == revision) return PickerResults{rowsFor(live->structure.symbols), {}};
+    if (live->analysisStatus == AnalysisStatus::TooLarge) return PickerResults{};
     return {};
   };
   auto rows = loader();
   if (!rows) runCheck();
-  const auto selected = rows ? pick(tr("File Symbols"), std::move(*rows)) : pick(tr("File Symbols"), {}, loader);
+  const auto selected = rows ? pick(tr("File Symbols"), std::move(rows->rows)) : pick(tr("File Symbols"), {}, loader);
   auto *live = byId(id);
   if (!selected || !live || live->rev != revision || live->structureRev != revision ||
       static_cast<size_t>(*selected) >= live->structure.symbols.size()) return;
@@ -153,56 +153,55 @@ void App::rememberFile(const fs::path &path) {
 }
 
 void App::quickOpen() {
-  auto rowsFor = [root = workspace](const std::vector<fs::path> &files) {
-    std::vector<PickerRow> rows;
-    for (size_t i = 0; i < files.size(); ++i)
-      rows.push_back({static_cast<int>(i), u8(files[i].filename()), u8(files[i].lexically_relative(root))});
-    return rows;
-  };
-  std::vector<fs::path> files;
+  using namespace std::chrono_literals;
+  using Clock = std::chrono::steady_clock;
+  std::vector<fs::path> files, recentFiles;
+  std::map<fs::path, int> ids;
   for (const auto &recent : settings.recentFiles) {
-    const auto relative = recent.lexically_relative(workspace);
-    if (!relative.empty() && *relative.begin() != "..")
-      files.push_back(recent);
+    if (!workspace_files::relativeTo(recent, workspace).empty()) recentFiles.push_back(recent);
   }
+  const std::set<fs::path> recent(recentFiles.begin(), recentFiles.end());
+  const auto rowsFor = [&](const workspace_files::FileIndex *index) {
+    PickerResults result;
+    const auto add = [&](const fs::path &file) {
+      const auto [it, inserted] = ids.try_emplace(file, static_cast<int>(files.size()));
+      if (inserted) files.push_back(file);
+      result.rows.push_back({it->second, u8(file.filename()), u8(file.lexically_relative(workspace))});
+    };
+    for (const auto &file : recentFiles) add(file);
+    if (index) {
+      for (const auto &file : index->paths)
+        if (!recent.contains(file)) add(file);
+      if (index->incomplete) result.notice = tr("Workspace file list is incomplete");
+    }
+    return result;
+  };
   const auto startScan = [this] {
     quickIndexRoot = workspace;
     cancelQuickIndex = std::make_shared<std::atomic<bool>>(false);
     quickIndex = std::async(std::launch::async, [root = workspace, cancel = cancelQuickIndex] {
-      std::vector<fs::path> all;
-      std::error_code ec;
-      fs::recursive_directory_iterator item(root, fs::directory_options::skip_permission_denied, ec), end;
-      for (size_t visited = 0; !*cancel && !ec && item != end && visited < 50000;
-           item.increment(ec), ++visited) {
-        std::error_code status;
-        const auto &path = item->path();
-        if (item->is_directory(status)) {
-          const auto name = u8(path.filename());
-          if (name == ".git" || name == ".cache" || name == ".cedit" || name == "build" ||
-              name.starts_with("build-") || name.starts_with("cmake-build-") ||
-              fs::exists(path / "CMakeCache.txt", status))
-            item.disable_recursion_pending();
-        } else if (item->is_regular_file(status)) {
-          all.push_back(path);
-        }
-      }
-      if (!*cancel) std::sort(all.begin(), all.end());
-      return all;
+      return workspace_files::indexFiles(root, *cancel);
     });
   };
-  if (!quickIndex.valid()) startScan();
-  const auto selected = pick(tr("Quick Open"), rowsFor(files), [&]() -> std::optional<std::vector<PickerRow>> {
-    if (quickIndex.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
-    auto all = quickIndex.get();
-    if (*cancelQuickIndex || quickIndexRoot != workspace) {
-      startScan();
-      return {};
-    }
-    const std::set<fs::path> recent(files.begin(), files.end());
-    for (auto &file : all)
-      if (!recent.contains(file)) files.push_back(std::move(file));
-    return rowsFor(files);
-  }, true);
-  if (quickIndex.valid()) *cancelQuickIndex = true;
-  if (selected) openFile(files[*selected]);
+  const auto finishScan = [&]() -> std::optional<PickerResults> {
+    if (!quickIndex.valid() || quickIndex.wait_for(0s) != std::future_status::ready) return {};
+    auto result = quickIndex.get();
+    if (*cancelQuickIndex || quickIndexRoot != workspace) return {};
+    indexedFiles = std::make_shared<const workspace_files::FileIndex>(std::move(result));
+    quickIndexedAt = Clock::now();
+    return rowsFor(indexedFiles.get());
+  };
+  auto initial = finishScan();
+  if (!initial) initial = rowsFor(indexedFiles.get());
+  std::function<std::optional<PickerResults>()> loader;
+  if (!indexedFiles || Clock::now() - quickIndexedAt > 5s) {
+    if (!quickIndex.valid()) startScan();
+    loader = [&]() -> std::optional<PickerResults> {
+      auto result = finishScan();
+      if (!result && !quickIndex.valid()) startScan();
+      return result;
+    };
+  }
+  const auto selected = pick(tr("Quick Open"), std::move(initial->rows), loader, true, std::move(initial->notice));
+  if (selected && !openFile(files[static_cast<size_t>(*selected)])) quickIndexedAt = {};
 }

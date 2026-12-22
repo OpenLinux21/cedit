@@ -305,6 +305,7 @@
 {"Shortcut settings", "快捷键设置"},
 {"Quick Open", "快速打开"},
 {"Scanning workspace...", "正在扫描工作区…"},
+{"Workspace file list is incomplete", "工作区文件列表不完整"},
 {"No matches", "没有匹配项"},
 {"Up/Down: select    Enter: open or run    Esc: close", "↑/↓：选择    Enter：打开或运行    Esc：关闭"},
 {"This command is not available in the current context.", "当前无法执行此命令。"},

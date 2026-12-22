@@ -2,6 +2,7 @@
 
 #include "file_io.hpp"
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <vector>
@@ -18,6 +19,14 @@ struct Listing {
   std::vector<Entry> entries;
   std::error_code error;
 };
+
+struct FileIndex {
+  std::vector<fs::path> paths;
+  bool incomplete = false;
+};
+
+// Worker operation; paths are absolute and sorted. A cancelled result is partial.
+FileIndex indexFiles(const fs::path &root, const std::atomic<bool> &cancel);
 
 class Monitor {
 public:

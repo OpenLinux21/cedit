@@ -121,6 +121,29 @@ void workspaceTest(const fs::path &root) {
   fs::create_directory_symlink(outside, moved / "link", linkError);
   require(!perform(Action::Delete, moved).error && fs::exists(outside / "keep") && !fs::exists(moved),
           "recursive delete does not follow directory links");
+
+  const std::atomic<bool> cancel{false};
+  write(workspace / "build" / "generated.c", "generated");
+  auto index = indexFiles(workspace, cancel);
+  require(!index.incomplete && std::find(index.paths.begin(), index.paths.end(), renamed) != index.paths.end() &&
+          std::find(index.paths.begin(), index.paths.end(), workspace / "build" / "generated.c") == index.paths.end(),
+          "filesystem index skips generated directories outside Git");
+  ChildProcess git;
+  if (git.start({"git", "init", "--quiet"}, workspace)) {
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    do {
+      git.poll();
+      if (!git.finished()) std::this_thread::sleep_for(10ms);
+    } while (!git.finished() && std::chrono::steady_clock::now() < deadline);
+    const auto result = git.exit();
+    if (result && result->code == 0 && !result->signal) {
+      write(workspace / ".gitignore", "build/\n*.ignored\n");
+      write(source / "skip.ignored", "ignored");
+      index = indexFiles(source, cancel);
+      require(index.paths == std::vector<fs::path>{occupied, renamed},
+              "Git index respects .gitignore and lists paths relative to a nested workspace");
+    }
+  }
 }
 
 void settingsTest(const fs::path &root) {

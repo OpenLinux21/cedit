@@ -7,7 +7,9 @@
 
 namespace project {
 namespace {
-std::optional<std::string> git(const fs::path &workspace, std::vector<std::string> args) {
+std::optional<std::string> git(const fs::path &workspace, std::vector<std::string> args,
+                               size_t limit = 2 * 1024 * 1024, const std::atomic<bool> *cancel = nullptr,
+                               bool *truncated = nullptr) {
   using namespace std::chrono_literals;
   args.insert(args.begin(), {"git", "--no-optional-locks", "-c", "core.fsmonitor=false"});
   ChildProcess process;
@@ -19,9 +21,17 @@ std::optional<std::string> git(const fs::path &workspace, std::vector<std::strin
   do {
     output += process.poll();
     process.takeErrors();
-    if (output.size() > 2 * 1024 * 1024 || std::chrono::steady_clock::now() >= deadline) {
+    if ((cancel && *cancel) || std::chrono::steady_clock::now() >= deadline) {
       process.terminate(true);
       return {};
+    }
+    if (output.size() > limit) {
+      process.terminate(true);
+      if (!truncated) return {};
+      *truncated = true;
+      const auto last = output.rfind('\0', limit - 1);
+      output.resize(last == output.npos ? 0 : last + 1);
+      return output;
     }
     if (!process.finished()) std::this_thread::sleep_for(10ms);
   } while (!process.finished());
@@ -36,6 +46,12 @@ fs::path gitPath(const fs::path &workspace, const char *argument) {
   output->pop_back();
   return fromU8(*output);
 }
+}
+
+std::optional<std::string> listGitFiles(const fs::path &workspace, const std::atomic<bool> &cancel, bool &truncated) {
+  if (cancel) return {};
+  return git(workspace, {"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."},
+             16 * 1024 * 1024, &cancel, &truncated);
 }
 
 GitStatus readGitStatus(const fs::path &workspace, const fs::path &knownRoot, const fs::path &knownMetadata) {

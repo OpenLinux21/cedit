@@ -1,4 +1,5 @@
 #include "workspace_files.hpp"
+#include "git_status.hpp"
 #include "workspace_native.hpp"
 
 #include <uv.h>
@@ -34,6 +35,46 @@ Listing list(const fs::path &directory) {
   });
   return listing;
 }
+}
+
+FileIndex indexFiles(const fs::path &root, const std::atomic<bool> &cancel) {
+  constexpr size_t limit = 50000;
+  FileIndex index;
+  if (const auto files = project::listGitFiles(root, cancel, index.incomplete)) {
+    std::set<fs::path> paths;
+    for (size_t first = 0; first < files->size() && !cancel;) {
+      const auto end = files->find('\0', first);
+      if (end == files->npos) { index.incomplete = true; break; }
+      const auto path = root / fromU8(files->substr(first, end - first));
+      first = end + 1;
+      std::error_code status;
+      if (!fs::is_regular_file(path, status)) continue;
+      if (paths.size() == limit && !paths.contains(path)) { index.incomplete = true; break; }
+      paths.insert(path);
+    }
+    index.paths.assign(paths.begin(), paths.end());
+  } else if (!cancel) {
+    std::error_code error;
+    fs::recursive_directory_iterator item(root, fs::directory_options::skip_permission_denied, error), end;
+    for (size_t visited = 0; !cancel && !error && item != end; item.increment(error), ++visited) {
+      if (visited == limit) { index.incomplete = true; break; }
+      std::error_code status;
+      const auto &path = item->path();
+      if (item->is_directory(status)) {
+        const auto name = u8(path.filename());
+        if (name == ".git" || name == ".cache" || name == ".cedit" || name == "build" ||
+            name.starts_with("build-") || name.starts_with("cmake-build-") ||
+            fs::exists(path / "CMakeCache.txt", status))
+          item.disable_recursion_pending();
+      } else if (item->is_regular_file(status)) {
+        index.paths.push_back(path);
+      }
+    }
+    index.incomplete |= static_cast<bool>(error);
+    std::sort(index.paths.begin(), index.paths.end());
+  }
+  index.incomplete |= cancel.load();
+  return index;
 }
 
 struct Monitor::State {

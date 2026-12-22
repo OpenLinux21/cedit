@@ -35,9 +35,12 @@ struct Picker {
   std::optional<int> selected;
   bool loading;
   bool rankFiles;
+  std::string notice;
+  const char *loadingLabel;
 
-  Picker(const char *title, std::vector<PickerRow> initial, bool loading, bool rankFiles)
-      : loading(loading), rankFiles(rankFiles) {
+  Picker(const char *title, std::vector<PickerRow> initial, bool loading, bool rankFiles,
+         std::string notice, const char *loadingLabel)
+      : loading(loading), rankFiles(rankFiles), notice(std::move(notice)), loadingLabel(loadingLabel) {
     window.copy_label(title);
     window.end();
     window.set_modal();
@@ -46,7 +49,7 @@ struct Picker {
     list.clear_visible_focus();
     query.when(FL_WHEN_CHANGED);
     query.callback([](Fl_Widget *, void *data) { static_cast<Picker *>(data)->refresh(); }, this);
-    list.when(FL_WHEN_RELEASE);
+    list.when(FL_WHEN_RELEASE_ALWAYS);
     list.callback([](Fl_Widget *, void *data) {
       auto &self = *static_cast<Picker *>(data);
       if (Fl::event_clicks()) self.confirm();
@@ -69,18 +72,18 @@ struct Picker {
   }
 
   void setRows(std::vector<PickerRow> entries) {
+    std::optional<int> previous;
+    if (list.value() > 0 && static_cast<size_t>(list.value()) <= matching.size())
+      previous = rows[matching[static_cast<size_t>(list.value() - 1)]].id;
     rows = std::move(entries);
     keys.clear();
     keys.reserve(rows.size());
     for (const auto &row : rows)
       keys.emplace_back(lowerAscii(row.label), lowerAscii(row.detail));
-    refresh(!matching.empty());
+    refresh(previous);
   }
 
-  void refresh(bool preserveSelection = false) {
-    const auto previous = preserveSelection && list.value() > 0 && static_cast<size_t>(list.value()) <= matching.size() &&
-                          matching[static_cast<size_t>(list.value() - 1)] < rows.size()
-        ? std::optional<int>{rows[matching[static_cast<size_t>(list.value() - 1)]].id} : std::nullopt;
+  void refresh(std::optional<int> previous = {}) {
     list.clear();
     matching.clear();
     std::istringstream input(lowerAscii(query.value()));
@@ -117,8 +120,8 @@ struct Picker {
       list.value(selection);
       list.display(selection);
     }
-    hint.copy_label(loading ? tr("Scanning workspace...") : matching.empty() ? tr("No matches") :
-                    tr("Up/Down: select    Enter: open or run    Esc: close"));
+    hint.copy_label(loading ? loadingLabel : !notice.empty() ? notice.c_str() :
+                    matching.empty() ? tr("No matches") : tr("Up/Down: select    Enter: open or run    Esc: close"));
   }
 
   void confirm() {
@@ -136,16 +139,19 @@ struct Picker {
 }
 
 std::optional<int> pick(const char *title, std::vector<PickerRow> rows,
-                        std::function<std::optional<std::vector<PickerRow>>()> loader, bool rankFiles) {
+                        std::function<std::optional<PickerResults>()> loader,
+                        bool rankFiles, std::string notice, const char *loadingLabel) {
   auto *previous = Fl::focus();
-  Picker picker(title, std::move(rows), static_cast<bool>(loader), rankFiles);
+  Picker picker(title, std::move(rows), static_cast<bool>(loader), rankFiles, std::move(notice),
+                loadingLabel ? loadingLabel : tr("Scanning workspace..."));
   picker.window.show();
   picker.query.take_focus();
   while (picker.window.shown()) {
     if (loader) {
       if (auto loaded = loader()) {
         picker.loading = false;
-        picker.setRows(std::move(*loaded));
+        picker.notice = std::move(loaded->notice);
+        picker.setRows(std::move(loaded->rows));
         loader = {};
       }
     }

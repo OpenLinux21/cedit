@@ -343,6 +343,7 @@ void App::treeTimer(void *data) {
   // Process parents first; removing a branch invalidates any queued child listing.
   for (const auto &[path, listing] : changes) changed = app.applyListing(path, listing) || changed;
   if (changed) {
+    app.quickIndexedAt = {};
     tree->recalc_tree();
     const auto item = app.treeItems.find(anchor);
     if (item != app.treeItems.end()) {
@@ -397,6 +398,9 @@ bool App::setWorkspace(const fs::path &p) {
   breakpoints.clear();
   installedBreakpoints.clear();
   workspace = abs;
+  if (cancelQuickIndex) *cancelQuickIndex = true;
+  indexedFiles.reset();
+  quickIndexedAt = {};
   ++workspaceGeneration;
   gitStatus = {};
   refreshGit();

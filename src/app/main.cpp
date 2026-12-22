@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
   if (!app.bindings.issues().empty()) App::error(tr("Shortcut settings"), app.bindings.issues());
 
   int rc = Fl::run();
+  if (app.cancelQuickIndex) *app.cancelQuickIndex = true;
   app.shutdownTerminal();
   Fl::remove_timeout(App::projectTimer, &app);
   Fl::remove_timeout(App::treeTimer, &app);

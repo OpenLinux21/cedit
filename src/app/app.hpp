@@ -64,9 +64,11 @@ public:
   fs::path treeReveal;
   project::GitStatus gitStatus;
   std::future<project::GitStatus> gitJob;
-  std::future<std::vector<fs::path>> quickIndex;
+  std::shared_ptr<const workspace_files::FileIndex> indexedFiles;
+  std::future<workspace_files::FileIndex> quickIndex;
   std::shared_ptr<std::atomic<bool>> cancelQuickIndex;
   fs::path quickIndexRoot;
+  std::chrono::steady_clock::time_point quickIndexedAt{};
   std::chrono::steady_clock::time_point gitRefreshDue{};
   unsigned long workspaceGeneration = 0, gitJobGeneration = 0;
   bool treeCut = false;
