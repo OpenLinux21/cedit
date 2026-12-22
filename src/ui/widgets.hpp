@@ -187,12 +187,29 @@ public:
   bool terminalCollapsed = false, terminalMaximized = false;
   BottomPane bottom = BottomPane::Problems;
 
-  Body(int X, int Y, int W, int H) : Fl_Group(X, Y, W, H) {}
+  Body(int X, int Y, int W, int H) : Fl_Group(X, Y, W, H) {
+    // FLTK also uses the parent's box to erase the tab strip on a partial redraw.
+    box(FL_FLAT_BOX);
+    clip_children(1);
+  }
   void resize(int X, int Y, int W, int H) override {
+    if (x() == X && y() == Y && w() == W && h() == H) return;
+    if (visible_r() && parent() &&
+        (X > x() || Y > y() || X + W < x() + w() || Y + H < y() + h()))
+      parent()->damage(FL_DAMAGE_ALL, x(), y(), w(), h());
     Fl_Widget::resize(X, Y, W, H);
     layout();
+    redraw();
   }
   void layout() {
+    const auto place = [this](Fl_Widget *widget, int X, int Y, int W, int H) {
+      if (widget->x() == X && widget->y() == Y && widget->w() == W && widget->h() == H) return;
+      const bool repaint = widget->visible_r();
+      // Repaint from the parent so siblings and gaps in the vacated area are restored.
+      if (repaint) damage(FL_DAMAGE_ALL, widget->x(), widget->y(), widget->w(), widget->h());
+      widget->resize(X, Y, W, H);
+      if (repaint) damage(FL_DAMAGE_ALL, X, Y, W, H);
+    };
     int inner = w() - 2 * PAD;
     int tw = std::max(120, std::min(treeW, inner - 320));
     const bool term = bottom == BottomPane::Terminal && !terminalCollapsed && terminalPane;
@@ -207,8 +224,8 @@ public:
     const bool showWorkspace = top > HEADER_H;
     const bool hasDocuments = tabs->children() > 0;
     int X = x() + PAD, ex = X + tw + PAD, ew = inner - tw - PAD;
-    treeTitle->resize(X, y(), tw - HEADER_H, HEADER_H);
-    treeNew->resize(X + tw - HEADER_H, y(), HEADER_H, HEADER_H);
+    place(treeTitle, X, y(), tw - HEADER_H, HEADER_H);
+    place(treeNew, X + tw - HEADER_H, y(), HEADER_H, HEADER_H);
     for (auto *widget : std::array<Fl_Widget *, 4>{treeTitle, treeNew, tree, vsplit}) {
       if (showWorkspace) widget->show();
       else widget->hide();
@@ -218,37 +235,36 @@ public:
     if (!showWorkspace || !hasDocuments) tabs->hide();
     if (breadcrumb && (!showWorkspace || !hasDocuments)) breadcrumb->hide();
     if (showWorkspace) {
-      tree->resize(X, y() + HEADER_H, tw, top - HEADER_H);
-      vsplit->resize(X + tw, y(), PAD, top);
+      place(tree, X, y() + HEADER_H, tw, top - HEADER_H);
+      place(vsplit, X + tw, y(), PAD, top);
       const int breadcrumbHeight = breadcrumb ? 24 : 0;
-      tabs->resize(ex, y(), ew, std::max(TAB_H + 1, top - breadcrumbHeight));
-      if (breadcrumb) breadcrumb->resize(ex, y() + top - breadcrumbHeight, ew, breadcrumbHeight);
-      welcome->resize(ex, y(), ew, top);
+      place(tabs, ex, y(), ew, std::max(TAB_H + 1, top - breadcrumbHeight));
+      if (breadcrumb) place(breadcrumb, ex, y() + top - breadcrumbHeight, ew, breadcrumbHeight);
+      place(welcome, ex, y(), ew, top);
       for (int i = 0; i < tabs->children(); ++i)
-        tabs->child(i)->resize(ex, y() + TAB_H, ew, std::max(1, top - TAB_H - breadcrumbHeight));
+        place(tabs->child(i), ex, y() + TAB_H, ew, std::max(1, top - TAB_H - breadcrumbHeight));
       if (hasDocuments) {
         tabs->show();
         if (breadcrumb) breadcrumb->show();
       }
       else welcome->show();
     }
-    hsplit->resize(X, y() + top, inner, PAD);
+    place(hsplit, X, y() + top, inner, PAD);
     const auto paneY = y() + top + PAD;
     if (ph && !(term && terminalMaximized)) hsplit->show();
     else hsplit->hide();
-    header->resize(X, paneY, inner, HEADER_H);
-    problems->resize(X, paneY + HEADER_H, inner, std::max(1, ph - HEADER_H));
+    place(header, X, paneY, inner, HEADER_H);
+    place(problems, X, paneY + HEADER_H, inner, std::max(1, ph - HEADER_H));
     if (diagnostics) { header->show(); problems->show(); }
     else { header->hide(); problems->hide(); }
     for (const auto &[pane, visible] : {std::pair{terminalPane, term}, std::pair{buildPane, build}}) {
       if (!pane) continue;
-      if (visible) { pane->resize(X, paneY, inner, ph); pane->show(); }
+      if (visible) { place(pane, X, paneY, inner, ph); pane->show(); }
       else pane->hide();
     }
     problemsButton->value(diagnostics);
     buildButton->value(build);
     terminalButton->value(term);
-    redraw();
   }
 };
 

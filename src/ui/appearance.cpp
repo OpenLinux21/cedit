@@ -61,6 +61,7 @@ void App::applyAppearance() {
   const auto editorBg = uiColor(EditorBg);
 
   win->color(chrome);
+  body->color(chrome);
   body->vsplit->color(chrome);
   body->hsplit->color(chrome);
   menu->color(menuBg);

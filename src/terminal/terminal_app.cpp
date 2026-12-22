@@ -150,6 +150,7 @@ bool App::terminalShortcut() {
 void App::applyTerminalPreferences() {
   if (!terminalPanel) return;
   const auto background = uiColor(EditorBg);
+  terminalPanel->color(uiColor(WindowBg));
   terminalPanel->configure(settings.terminal, activeLocale, fl_contrast(FL_FOREGROUND_COLOR, background),
                            background, uiColor(TabsBg), uiColor(ActiveTabBg));
 }

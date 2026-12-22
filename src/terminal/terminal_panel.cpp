@@ -24,6 +24,9 @@ TerminalPanel::TerminalPanel(std::function<void(PanelAction)> dispatch, std::fun
   const std::array<const char *, 8> tips{
       tr("New Terminal"), tr("Choose Shell"), tr("Rename Terminal"), tr("Restart Terminal"),
       tr("Clear Terminal"), tr("Collapse Terminal"), tr("Toggle Terminal Maximized"), tr("Hide Terminal")};
+  box(FL_FLAT_BOX);
+  clip_children(1);
+  info.box(FL_FLAT_BOX);
   info.align(FL_ALIGN_INSIDE | FL_ALIGN_LEFT | FL_ALIGN_CLIP);
   info.labelsize(13);
   tabs.end();
@@ -69,6 +72,8 @@ void TerminalPanel::configure(const TerminalSettings &theme, std::string_view la
   bg = background;
   inactiveTab = inactive;
   activeTab = selected;
+  info.color(color());
+  info.labelcolor(fl_contrast(FL_FOREGROUND_COLOR, color()));
   tabs.color(inactiveTab);
   tabs.selection_color(activeTab);
   for (auto *button : buttons) {
@@ -161,10 +166,7 @@ void TerminalPanel::update(Page &page) {
   const auto background = selected ? activeTab : inactiveTab;
   page.widget->selection_color(background);
   page.widget->labelcolor(fl_contrast(FL_FOREGROUND_COLOR, background));
-  if (selected) {
-    if (!info.label() || session.cwd != info.label()) info.copy_label(session.cwd.c_str());
-    info.labelcolor(fl_contrast(FL_FOREGROUND_COLOR, color()));
-  }
+  if (selected && (!info.label() || session.cwd != info.label())) info.copy_label(session.cwd.c_str());
 }
 
 std::string TerminalPanel::restart() {
