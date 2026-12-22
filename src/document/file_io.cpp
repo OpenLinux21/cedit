@@ -102,15 +102,25 @@ bool readFile(const fs::path &path, FileData &out, std::string &err) {
   return true;
 }
 
-// Write a temporary file, then atomically replace; the original survives any failure
+// Write a temporary file, then atomically replace the resolved target.
 bool writeFile(const fs::path &path, const std::string &data, std::string &err) {
   std::error_code ec;
   fs::path target = path;
-  bool exists = fs::exists(path, ec);
+  const auto entry = fs::symlink_status(path, ec);
+  if (ec && ec != std::errc::no_such_file_or_directory) {
+    err = ec.message();
+    return false;
+  }
+  const bool exists = fs::exists(entry);
   if (exists) {
-    fs::path real = fs::canonical(path, ec); // save through symlinks to the real file
-    if (!ec) target = real;
-    if (fs::is_directory(target, ec)) { err = tr("Target is a directory"); return false; }
+    // A dangling link is an existing entry, even though its target is absent.
+    // Never fall back to replacing the link itself when resolution fails.
+    target = fs::canonical(path, ec);
+    if (ec) { err = message("Cannot resolve save target: {0}", {ec.message()}); return false; }
+    const auto status = fs::status(target, ec);
+    if (ec) { err = ec.message(); return false; }
+    if (fs::is_directory(status)) { err = tr("Target is a directory"); return false; }
+    if (!fs::is_regular_file(status)) { err = tr("Target is not a regular file"); return false; }
     if (fl_access(u8(target).c_str(), 2) != 0) { err = tr("File is read-only or not writable"); return false; }
   }
   fs::path tmp;

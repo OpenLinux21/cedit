@@ -202,8 +202,19 @@ bool App::save(Doc &d) {
   if (treeOperation) return false;
   if (d.path.empty()) return saveAs(d);
   std::error_code ec;
-  auto now = fs::last_write_time(d.path, ec);
-  if (!ec && now != d.mtime) {
+  const auto now = fs::last_write_time(d.path, ec);
+  if (ec == std::errc::no_such_file_or_directory) {
+    fl_message_title(tr("File changed on disk"));
+    if (fl_choice("%s", tr("Cancel"), tr("Save As"), nullptr,
+                  escLabel(message("'{0}' is no longer available at its original path.", {d.name()})).c_str()) != 1)
+      return false;
+    return saveAs(d);
+  }
+  if (ec) {
+    error(tr("Save failed"), u8(d.path) + "\n" + ec.message());
+    return false;
+  }
+  if (now != d.mtime) {
     fl_message_title(tr("File changed on disk"));
     if (fl_choice("%s", tr("Cancel"), tr("Overwrite"), nullptr,
                   escLabel(message("'{0}' was modified by another program. Overwrite it?", {d.name()})).c_str()) != 1)

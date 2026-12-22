@@ -227,6 +227,20 @@ void settingsTest(const fs::path &root) {
   write(source, "\xef\xbb\xbf" "int x;\r\n");
   FileData data;
   require(readFile(source, data, error) && data.bom && data.crlf && data.text == "int x;\n", "UTF-8 BOM and CRLF");
+
+  const auto link = root / "linked.c";
+  std::error_code linkError;
+  fs::create_symlink(source.filename(), link, linkError);
+  if (!linkError) {
+    require(writeFile(link, "\xef\xbb\xbf" "int y;\r\n", error) && fs::is_symlink(link),
+            "saving through a symlink preserves the link");
+    FileData updated;
+    require(readFile(source, updated, error) && updated.bom && updated.crlf && updated.text == "int y;\n",
+            "saving through a symlink writes its target");
+    fs::remove(source);
+    require(!writeFile(link, "int z;\n", error) && fs::is_symlink(link) && !fs::exists(source),
+            "saving through a dangling symlink fails without replacing it");
+  }
 }
 
 struct AnalysisFixture {
