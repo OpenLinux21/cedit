@@ -3,6 +3,7 @@ target_sources(cedit_tests PRIVATE cedit_tests.cpp)
 target_link_libraries(cedit_tests PRIVATE cedit_support cedit_debug nlohmann_json::nlohmann_json Threads::Threads)
 
 add_test(NAME settings-and-commands COMMAND cedit_tests settings)
+add_test(NAME document-state COMMAND cedit_tests document)
 add_executable(cedit_terminal_tests terminal_tests.cpp)
 target_link_libraries(cedit_terminal_tests PRIVATE cedit_terminal)
 add_test(NAME integrated-terminal COMMAND cedit_terminal_tests)

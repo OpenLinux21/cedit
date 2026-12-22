@@ -30,4 +30,11 @@ struct Doc {
   SourceLanguage language() const { return path.empty() ? untitledLanguage : sourceLanguage(path); }
   std::string content() const;
   SourceSnapshot snapshot() const;
+  void markSaved(std::string content);
+  void textEdited(int pos, int inserted, int deleted);
+  int lineAt(int position);
+
+private:
+  int countedLineStart = 0, countedLine = 1;
+  int savedDifference = -1; // byte known to differ, only when lengths match
 };

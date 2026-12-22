@@ -1,6 +1,7 @@
 #include "commands.hpp"
 #include "child_process.hpp"
 #include "debugger.hpp"
+#include "document.hpp"
 #include "fonts.hpp"
 #include "i18n.hpp"
 #include "language.hpp"
@@ -725,6 +726,48 @@ void bearTest(const fs::path &root) {
 }
 }
 
+void documentStateTest() {
+  Doc doc;
+  const std::unique_ptr<Fl_Text_Buffer> buffer = std::make_unique<Fl_Text_Buffer>();
+  doc.text = buffer.get();
+  const std::string source = "alpha\nbeta\ngamma\ndelta\n";
+  buffer->text(source.c_str());
+  doc.markSaved(source);
+  const auto edited = [&](int pos, int inserted, int deleted) { doc.textEdited(pos, inserted, deleted); };
+  require(!doc.modified && doc.lineAt(0) == 1, "clean document starts on line one");
+  buffer->replace(0, 1, "A"); edited(0, 1, 1);
+  require(doc.modified, "equal-length change marks the document modified");
+  buffer->replace(0, 1, "a"); edited(0, 1, 1);
+  require(!doc.modified, "reverting the only change restores the clean state");
+  buffer->replace(6, 7, "B"); edited(6, 1, 1);
+  buffer->replace(12, 13, "G"); edited(12, 1, 1);
+  buffer->replace(12, 13, "a"); edited(12, 1, 1);
+  require(doc.modified, "reverting one of two changes stays modified");
+  buffer->replace(6, 7, "b"); edited(6, 1, 1);
+  require(!doc.modified, "reverting both changes in any order restores the clean state");
+  buffer->replace(6, 8, "bX"); edited(6, 2, 2);
+  buffer->replace(12, 13, "G"); edited(12, 1, 1);
+  buffer->replace(7, 8, "e"); edited(7, 1, 1);
+  require(doc.modified, "a change whose first byte matches the saved text is still detected");
+  buffer->replace(12, 13, "a"); edited(12, 1, 1);
+  require(!doc.modified, "reverting the remaining change restores the clean state");
+
+  buffer->replace(0, 0, "new\n"); edited(0, 4, 0);
+  require(doc.modified && doc.lineAt(4) == 2 && doc.lineAt(16) == 4 && doc.lineAt(10) == 3 &&
+          doc.lineAt(0) == 1 && doc.lineAt(21) == 5,
+          "line lookup counts incrementally in both directions");
+  buffer->replace(0, 4, ""); edited(0, 0, 4);
+  require(!doc.modified && doc.lineAt(11) == 3 && doc.lineAt(17) == 4,
+          "an edit before the cached position recounts from the start");
+  buffer->replace(11, 11, "\n"); edited(11, 1, 0);
+  require(doc.lineAt(11) == 3 && doc.lineAt(12) == 4, "a line break inserted at the cached position keeps its line");
+  buffer->replace(11, 12, ""); edited(11, 0, 1);
+  require(!doc.modified && doc.lineAt(11) == 3 && doc.lineAt(17) == 4, "removing it restores both lines");
+  buffer->replace(22, 22, "!"); edited(22, 1, 0);
+  buffer->replace(22, 23, ""); edited(22, 0, 1);
+  require(!doc.modified, "inserting and deleting at the end restores the clean state");
+}
+
 int main(int argc, char **argv) {
 #ifndef _WIN32
   std::signal(SIGPIPE, SIG_IGN);
@@ -735,6 +778,7 @@ int main(int argc, char **argv) {
     TestDirectory directory;
     if (test == "settings") settingsTest(directory.root);
     else if (test == "workspace") workspaceTest(directory.root);
+    else if (test == "document") documentStateTest();
     else if (test == "project") projectTest(directory.root);
     else if (test == "database") databaseTest(directory.root);
     else if (test == "bear") bearTest(directory.root);

@@ -309,12 +309,14 @@ void App::modifiedCb(int pos, int inserted, int deleted, int, const char *remove
   const int insertedLines = d.text->count_lines(pos, pos + inserted);
   const int removedLines = removed ? static_cast<int>(std::count(removed, removed + deleted, '\n')) : 0;
   d.lineCount += insertedLines - removedLines;
+  const bool was = d.modified;
+  d.textEdited(pos, inserted, deleted);
   if (!d.path.empty() && insertedLines != removedLines) {
     if (app.debugCoordinatesInUse()) app.editedDebugSources.insert(d.path);
     if (!app.breakpoints.empty()) {
-      const int first = d.text->count_lines(0, pos) + 1;
-      debug::moveBreakpointsForEdit(app.breakpoints, d.path, first, removedLines, insertedLines,
-                                    d.text->line_start(pos) == pos);
+      const int start = d.text->line_start(pos);
+      debug::moveBreakpointsForEdit(app.breakpoints, d.path, d.lineAt(start), removedLines, insertedLines,
+                                    start == pos);
       d.editor->redraw();
     }
   }
@@ -324,11 +326,6 @@ void App::modifiedCb(int pos, int inserted, int deleted, int, const char *remove
   if (!d.baseStyles.empty())
     d.baseStyles.replace(static_cast<size_t>(pos), static_cast<size_t>(deleted),
                          static_cast<size_t>(inserted), Plain);
-  bool was = d.modified;
-  d.modified = true;
-  if (d.text->length() == static_cast<int>(d.saved.size())) {
-    d.modified = d.saved != d.content();
-  }
   ++d.rev;
   if (!d.diags.empty()) {
     d.diags.clear();

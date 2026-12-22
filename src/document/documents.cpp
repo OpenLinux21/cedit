@@ -18,11 +18,6 @@ fs::path documentPath(const fs::path &path) {
 }
 }
 
-std::string Doc::content() const {
-  std::unique_ptr<char, decltype(&std::free)> bytes(text->text(), std::free);
-  return std::string(bytes.get(), static_cast<size_t>(text->length()));
-}
-
 SourceSnapshot Doc::snapshot() const { return {id, rev, path, language(), content()}; }
 
 Doc * App::current() {
@@ -50,7 +45,7 @@ Doc & App::addDoc(const fs::path &path, const FileData &data, SourceLanguage unt
   d.bom = data.bom;
   d.crlf = data.crlf;
   d.mixed = data.mixed;
-  d.saved = data.text;
+  d.markSaved(data.text);
   d.lineCount = 1 + static_cast<int>(std::count(data.text.begin(), data.text.end(), '\n'));
   d.text = new Fl_Text_Buffer;
   d.style = new Fl_Text_Buffer;
@@ -203,8 +198,7 @@ bool App::writeDoc(Doc &d, const fs::path &path, std::optional<fs::file_time_typ
   d.path = path;
   rememberFile(path);
   refreshGit();
-  d.saved = text;
-  d.modified = false;
+  d.markSaved(std::move(text));
   d.mtime = fs::last_write_time(path, ec);
   for (auto &other : docs) {
     // Saving a header can change diagnostics for other open files.
@@ -385,7 +379,7 @@ bool App::closeAll(bool rememberTabs) {
       }
       const int pos = doc->editor->sourceCursor();
       const int start = doc->text->line_start(pos);
-      settings.sessionTabs.push_back({doc->path, doc->text->count_lines(0, start) + 1, pos - start + 1});
+      settings.sessionTabs.push_back({doc->path, doc->lineAt(start), pos - start + 1});
       if (doc->id == active) settings.activeSessionFile = doc->path;
     }
   }

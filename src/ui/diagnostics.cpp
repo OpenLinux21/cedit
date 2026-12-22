@@ -265,7 +265,8 @@ void App::updateStatus() {
     int pos = std::clamp(d->editor->sourceCursor(), 0, d->text->length());
     pos = d->text->utf8_align(pos);
     int start = d->text->line_start(pos);
-    int line = d->text->count_lines(0, start) + 1, col = 1;
+    const int line = d->lineAt(start);
+    int col = 1;
     for (int p = start; p < pos; p = d->text->next_char(p)) ++col;
     set(*stPos, message("Ln {0}, Col {1}", {std::to_string(line), std::to_string(col)}));
     std::string enc = d->bom ? "UTF-8 BOM" : "UTF-8";
