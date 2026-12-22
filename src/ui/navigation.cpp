@@ -54,9 +54,13 @@ void App::definitionReady(const AnalysisResult &result, Doc &source) {
         target = doc.get();
         break;
       }
-    if (target && target->modified) {
-      status(tr("Definition location is out of date"));
-      return;
+    if (target) {
+      std::error_code error;
+      const auto stamp = fs::last_write_time(target->path, error);
+      if (target->modified || error || stamp != target->mtime) {
+        status(tr("Definition location is out of date"));
+        return;
+      }
     }
   }
   if (!target) {

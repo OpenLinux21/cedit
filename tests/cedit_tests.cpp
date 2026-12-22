@@ -406,7 +406,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
         const auto begin = text.find(word, offset);
         return begin != text.npos && result.styles.compare(begin, word.size(), std::string(word.size(), style)) == 0;
       };
-       require(hasStyle("namespace", Keyword) && hasStyle("/* 中😀 */", Comment),
+      require(hasStyle("namespace", Keyword) && hasStyle("/* 中😀 */", Comment),
               "libclang C++ keyword and UTF-8 comment styles");
       require(hasStyle("demo", Namespace) && hasStyle("Widget", UserType) &&
               hasStyle("process", Function) && hasStyle("process", Function, text.find("int invoke")) &&
@@ -433,7 +433,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
       continue;
     }
     require(result.status == AnalysisStatus::Ready, "real clangd produced versioned diagnostics");
-     const auto expected = std::string_view("namespace demo { int f() { /* xx */ return ").size() + 1;
+    const auto expected = std::string_view("namespace demo { int f() { /* xx */ return ").size() + 1;
     const auto errors = std::count_if(result.diagnostics.begin(), result.diagnostics.end(),
                                      [](const auto &diag) { return diag.level == Level::Error; });
     require(errors == 1, "clangd honored the compile database, macro and project include");
@@ -441,7 +441,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
       return diag.line == 5 && diag.col == static_cast<int>(expected) &&
              diag.begin == static_cast<int>(text.find("missing")) && diag.end > diag.begin &&
              diag.message.find("missing") != std::string::npos;
-     }), "diagnostic has a character column and a UTF-8 byte range");
+    }), "diagnostic has a character column and a UTF-8 byte range");
   }
   if (!serverAvailable) {
     fixture.analysis.findDefinition({1, 1, file, SourceLanguage::Cpp, text},

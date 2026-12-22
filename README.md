@@ -136,9 +136,12 @@ override discovery, or to return to the active build or a workspace database in
 the root or `build/`.
 
 clangd handles errors and warnings in a single subprocess with background
-indexing off. Editing and fallback token coloring work without clangd, a build
-tool or a database. Token coloring is skipped above 1 MiB and diagnostics above
-2 MiB.
+indexing off, so it writes no index into your project. Editing and fallback
+token coloring work without clangd, a build tool or a database. Token coloring
+is skipped above 1 MiB and diagnostics above 2 MiB. **Go to Definition** sees
+the symbols visible to the current file: its own code and its includes. A
+function declared in a header and defined in another source file resolves to
+that declaration unless the defining file is also open.
 
 On Linux, cedit saves preferences to `$XDG_CONFIG_HOME/cedit/settings.json`
 and session state to `$XDG_STATE_HOME/cedit/session.json`. The defaults are
