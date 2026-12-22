@@ -59,8 +59,6 @@ bool samePath(const fs::path &a, const fs::path &b) {
   return fs::absolute(a, ec).lexically_normal() == fs::absolute(b, ec).lexically_normal();
 }
 
-static const size_t MAX_FILE_SIZE = 16u * 1024 * 1024;
-
 bool readFile(const fs::path &path, FileData &out, std::string &err) {
   std::error_code ec;
   if (!fs::is_regular_file(path, ec)) { err = tr("Not a readable regular file"); return false; }

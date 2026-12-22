@@ -30,6 +30,7 @@ int main(int argc, char **argv) {
   }
   app.win->show();
   if (!app.setWorkspace(start) && !app.setWorkspace(cwd)) return 1;
+  app.restoreTabs();
   if (!file.empty()) app.openFile(file);
   if (!app.bindings.issues().empty()) App::error(tr("Shortcut settings"), app.bindings.issues());
 

@@ -229,7 +229,7 @@ void App::problemAction(Cmd action, const std::string &text) {
 void App::jumpTo(Doc &d, int line, int col) {
   int start = d.text->skip_lines(0, line - 1);
   int end = d.text->line_end(start);
-  int pos = std::min(end, start + std::max(0, col - 1));
+  int pos = start + std::min(end - start, std::max(1, col) - 1);
   pos = d.text->utf8_align(pos);
   d.editor->selectSource(pos, pos);
   d.editor->take_focus();

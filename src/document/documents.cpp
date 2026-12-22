@@ -119,25 +119,48 @@ void App::cycleTab(int dir) {
 
 void App::newDoc(SourceLanguage language) { addDoc(fs::path(), FileData(), language); }
 
-bool App::openFile(const fs::path &p) {
+bool App::openFile(const fs::path &p, bool restoring) {
   std::error_code ec;
   const auto abs = documentPath(p);
   for (auto &d : docs)
     if (!d->path.empty() && samePath(d->path, abs)) {
       selectDoc(*d);
-      rememberFile(d->path);
+      if (!restoring) rememberFile(d->path);
       return true;
     }
   FileData data;
   std::string err;
   if (!readFile(abs, data, err)) {
-    error(tr("Cannot open file"), u8(abs) + "\n" + err);
+    if (!restoring) error(tr("Cannot open file"), u8(abs) + "\n" + err);
     return false;
   }
   Doc &d = addDoc(abs, data);
   d.mtime = fs::last_write_time(abs, ec);
-  rememberFile(abs);
+  if (!restoring) rememberFile(abs);
   return true;
+}
+
+void App::restoreTabs() {
+  if (settings.workspace.empty() || !samePath(settings.workspace, workspace)) return;
+  // Avoid allocating an unbounded set of buffers on startup. Reserve room for
+  // the active file, even when it was near the end of the tab strip.
+  std::uintmax_t remaining = 64u * 1024 * 1024;
+  std::error_code status;
+  const auto activeSize = fs::file_size(settings.activeSessionFile, status);
+  auto reserve = !status && activeSize <= MAX_FILE_SIZE ? activeSize : 0;
+  int activeId = 0;
+  for (const auto &tab : settings.sessionTabs) {
+    const bool active = tab.file == settings.activeSessionFile;
+    if (active) reserve = 0;
+    const auto size = fs::file_size(tab.file, status);
+    if (status || size > MAX_FILE_SIZE || size > remaining - reserve || !openFile(tab.file, true)) continue;
+    remaining -= size;
+    if (auto *doc = current()) {
+      jumpTo(*doc, tab.line, tab.byteColumn);
+      if (active) activeId = doc->id;
+    }
+  }
+  if (auto *active = byId(activeId)) selectDoc(*active);
 }
 
 void App::chooseOpen() {
@@ -346,16 +369,33 @@ void App::reorderTabs(int from, int to) {
   else std::rotate(docs.begin() + to, docs.begin() + from, docs.begin() + from + 1);
 }
 
-bool App::closeAll() {
+bool App::closeAll(bool rememberTabs) {
+  const auto active = current() ? current()->id : 0;
   for (auto &d : docs)
     if (!confirmDiscard(*d)) return false;
+  if (rememberTabs) {
+    settings.sessionTabs.clear();
+    settings.activeSessionFile.clear();
+    for (const auto &doc : docs) {
+      std::error_code status;
+      if (doc->path.empty() || !fs::is_regular_file(doc->path, status)) continue;
+      if (settings.sessionTabs.size() == Settings::sessionTabLimit) {
+        if (doc->id != active) continue;
+        settings.sessionTabs.pop_back();
+      }
+      const int pos = doc->editor->sourceCursor();
+      const int start = doc->text->line_start(pos);
+      settings.sessionTabs.push_back({doc->path, doc->text->count_lines(0, start) + 1, pos - start + 1});
+      if (doc->id == active) settings.activeSessionFile = doc->path;
+    }
+  }
   while (!docs.empty()) removeDoc(*docs.back());
   return true;
 }
 
 void App::quit() {
   if (treeOperation || (Fl::modal() && Fl::modal() != win)) return;
-  if (!closeAll()) return;
+  if (!closeAll(true)) return;
   Fl::remove_timeout(checkTimer, this);
   saveSettings();
   analysis.stop();

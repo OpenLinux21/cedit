@@ -144,3 +144,7 @@ and session state to `$XDG_STATE_HOME/cedit/session.json`. The defaults are
 `~/.config` and `~/.local/state` respectively. The interface language menu
 offers English (US) and Chinese (Simplified); unavailable locales fall back to
 `en_US`.
+
+When reopening the last workspace, cedit restores saved-file tabs, their
+cursor positions and the active tab from the previous clean exit. Missing
+files and unsaved drafts are skipped.

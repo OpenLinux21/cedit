@@ -154,7 +154,8 @@ public:
 
   void newDoc(SourceLanguage language = SourceLanguage::C);
 
-  bool openFile(const fs::path &p);
+  bool openFile(const fs::path &p, bool restoring = false);
+  void restoreTabs();
 
   void chooseOpen();
 
@@ -177,7 +178,7 @@ public:
   void reorderTabs(int from, int to);
 
   // Close only after every prompt succeeds; cancelling any one changes nothing
-  bool closeAll();
+  bool closeAll(bool rememberTabs = false);
 
   void quit();
 

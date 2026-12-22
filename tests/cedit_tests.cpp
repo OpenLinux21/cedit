@@ -179,6 +179,9 @@ void settingsTest(const fs::path &root) {
   settings.panelCollapsed = true;
   settings.workspace = root;
   settings.recentFiles = {root / "file.cpp"};
+  const auto activeFile = root / fromU8("活动.cpp");
+  settings.sessionTabs = {{root / "file.cpp", 2, 8}, {activeFile, 17, 4}};
+  settings.activeSessionFile = activeFile;
   settings.shortcuts = {{"file.quickOpen", "Ctrl+K"}, {"file.open", "Ctrl+S"}};
   settings.terminal.font = "DejaVu Sans Mono";
   settings.terminal.theme = terminal::TerminalSettings::Dark;
@@ -202,6 +205,10 @@ void settingsTest(const fs::path &root) {
   settings = Settings::load();
   require(settings.fontSize == 21 && !settings.wrap && settings.panelCollapsed &&
           settings.workspace == root && settings.recentFiles.size() == 1, "configuration round trip");
+  require(settings.activeSessionFile == activeFile && settings.sessionTabs.size() == 2 &&
+          settings.sessionTabs[0].file == root / "file.cpp" && settings.sessionTabs[0].byteColumn == 8 &&
+          settings.sessionTabs[1].file == activeFile && settings.sessionTabs[1].line == 17,
+          "session preserves tab order, cursor positions and active file");
   require(settings.font == "JetBrains Mono" && settings.uiFont == "'Noto Sans', sans-serif",
           "legacy code font and UI font list round trip");
   require(settings.terminal.font == "DejaVu Sans Mono" &&
@@ -254,6 +261,18 @@ void settingsTest(const fs::path &root) {
           "invalid or absent colors fall back individually");
   write(config / "cedit" / "settings.json", "{bad");
   require(Settings::load().fontSize == 14 && Settings::load().panelCollapsed, "corrupt configuration fallback");
+  const auto session = state / "cedit" / "session.json";
+  write(session, nlohmann::json{{"activeFile", "relative.c"},
+         {"tabs", nlohmann::json::array({nullptr, {{"file", "relative.c"}},
+                                        {{"file", u8(activeFile)}, {"line", -10}, {"byteColumn", "bad"}}})}}.dump());
+  const auto sanitized = Settings::load();
+  require(sanitized.activeSessionFile.empty() && sanitized.sessionTabs.size() == 1 &&
+          sanitized.sessionTabs.front().line == 1 && sanitized.sessionTabs.front().byteColumn == 1,
+          "malformed session entries are ignored or clamped");
+  write(session, nlohmann::json{{"recentFiles", nlohmann::json::array({u8(activeFile)})}}.dump());
+  const auto legacy = Settings::load();
+  require(legacy.sessionTabs.empty() && legacy.activeSessionFile.empty() && legacy.recentFiles.size() == 1,
+          "previous session format remains readable");
 #ifndef _WIN32
   environment("HOME", root);
   environment("XDG_CONFIG_HOME", "relative");

@@ -206,6 +206,22 @@ Settings Settings::load() {
       if (path.is_absolute()) settings.recentFiles.push_back(std::move(path));
       if (settings.recentFiles.size() >= 32) break;
     }
+  const auto sessionPath = [](const std::string &name) {
+    if (name.find('\0') != name.npos) return fs::path{};
+    const auto path = fromU8(name);
+    return path.is_absolute() ? path : fs::path{};
+  };
+  settings.activeSessionFile = sessionPath(value(state, "activeFile", std::string{}));
+  const auto tabs = state.find("tabs");
+  if (tabs != state.end() && tabs->is_array())
+    for (const auto &entry : *tabs) {
+      if (!entry.is_object()) continue;
+      auto file = sessionPath(value(entry, "file", std::string{}));
+      if (file.empty()) continue;
+      settings.sessionTabs.push_back({std::move(file), std::max(1, value(entry, "line", 1)),
+                                      std::max(1, value(entry, "byteColumn", 1))});
+      if (settings.sessionTabs.size() == sessionTabLimit) break;
+    }
   return settings;
 }
 
@@ -221,10 +237,14 @@ bool Settings::savePreferences(std::string &error) const {
 bool Settings::save(std::string &error) const {
   Json recent = Json::array();
   for (const auto &path : recentFiles) recent.push_back(u8(path));
+  Json tabs = Json::array();
+  for (const auto &tab : sessionTabs)
+    tabs.push_back({{"file", u8(tab.file)}, {"line", tab.line}, {"byteColumn", tab.byteColumn}});
   const Json state = {{"width", width}, {"height", height}, {"treeWidth", treeWidth},
                       {"panelHeight", panelHeight}, {"panelCollapsed", panelCollapsed},
                       {"workspace", u8(workspace)}, {"compilationDirectory", u8(compilationDirectory)},
-                      {"recentFiles", std::move(recent)}};
+                      {"recentFiles", std::move(recent)}, {"tabs", std::move(tabs)},
+                      {"activeFile", u8(activeSessionFile)}};
   std::string stateError;
   const bool configOk = savePreferences(error);
   const bool stateOk = writeJson(userDirectory(true), "session.json", state, stateError);

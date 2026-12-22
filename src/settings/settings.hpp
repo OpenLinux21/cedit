@@ -15,7 +15,13 @@ struct ProjectSettings {
   std::map<std::string, project::RunProfile> runs;
 };
 
+struct SessionTab {
+  fs::path file;
+  int line = 1, byteColumn = 1;
+};
+
 struct Settings {
+  static constexpr std::size_t sessionTabLimit = 64;
   std::string locale = "en_US", font, uiFont;
   int fontSize = 14;
   bool wrap = true;
@@ -27,6 +33,8 @@ struct Settings {
   bool panelCollapsed = true;
   fs::path workspace, compilationDirectory;
   std::vector<fs::path> recentFiles;
+  std::vector<SessionTab> sessionTabs;
+  fs::path activeSessionFile;
   std::map<std::string, ProjectSettings> projects;
 
   static Settings load();
