@@ -414,7 +414,7 @@ void App::moveOpenDocuments(const fs::path &from, const fs::path &to) {
   for (auto &doc : docs) {
     const auto previous = doc->path;
     if (!move(doc->path)) continue;
-    if (debugActive()) {
+    if (debugCoordinatesInUse()) {
       editedDebugSources.insert(previous);
       editedDebugSources.insert(doc->path);
     }

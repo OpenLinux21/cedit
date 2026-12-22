@@ -165,6 +165,7 @@ project::Request App::projectRequest(project::Action action) {
 
 void App::inspectProject(bool profileChanged) {
   projectBusy = false;
+  debugBuildPending = false;
   if (profileChanged && projectModel) {
     const bool resetAnalysis = !projectModel->database.empty() && !customCompilationDirectory;
     projectModel.reset();
@@ -270,6 +271,7 @@ void App::projectTimer(void *data) {
           app.appendTaskOutput(summary);
         }
         app.projectBusy = false;
+        app.debugBuildPending = false;
         break;
       case project::Event::Kind::DebugLaunch:
         launch = event.launch;
@@ -278,8 +280,6 @@ void App::projectTimer(void *data) {
   }
   if (launch) {
     app.debugStatus = debug::Status::Starting;
-    app.debugBreakpoints = app.breakpoints;
-    app.editedDebugSources.clear();
     app.debugger.start(*launch, app.debugBreakpoints);
   }
   app.debugEvents();
@@ -385,5 +385,10 @@ void App::projectCommand(Cmd command) {
   taskLocations.clear();
   taskStatus->copy_label(tr("Task running..."));
   projectBusy = true;
+  debugBuildPending = action == project::Action::BuildDebug;
+  if (debugBuildPending) {
+    debugBreakpoints = breakpoints;
+    editedDebugSources.clear();
+  }
   projectJobs.submit(projectRequest(action));
 }

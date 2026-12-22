@@ -54,8 +54,10 @@ public:
   std::vector<project::Location> breakpoints;
   std::vector<project::Location> debugBreakpoints; // coordinates in the running build
   std::set<fs::path> editedDebugSources;
+  bool debugBuildPending = false;
   std::vector<debug::Breakpoint> installedBreakpoints;
   bool debugActive() const;
+  bool debugCoordinatesInUse() const { return debugBuildPending || debugActive(); }
 
   struct Node { fs::path path; bool dir; bool loaded; bool listed = false; };
   std::map<const Fl_Tree_Item *, Node> nodes;

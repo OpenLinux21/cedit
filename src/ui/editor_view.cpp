@@ -310,7 +310,7 @@ void App::modifiedCb(int pos, int inserted, int deleted, int, const char *remove
   const int removedLines = removed ? static_cast<int>(std::count(removed, removed + deleted, '\n')) : 0;
   d.lineCount += insertedLines - removedLines;
   if (!d.path.empty() && insertedLines != removedLines) {
-    if (app.debugActive()) app.editedDebugSources.insert(d.path);
+    if (app.debugCoordinatesInUse()) app.editedDebugSources.insert(d.path);
     if (!app.breakpoints.empty()) {
       const int first = d.text->count_lines(0, pos) + 1;
       debug::moveBreakpointsForEdit(app.breakpoints, d.path, first, removedLines, insertedLines,

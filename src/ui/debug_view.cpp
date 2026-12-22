@@ -150,13 +150,13 @@ void App::toggleBreakpoint(const Doc &doc, int line) {
     breakpoints.erase(item);
     appendTaskOutput(tr("Breakpoint removed."), location);
   }
-  if (debugActive()) {
+  if (debugCoordinatesInUse()) {
     if (editedDebugSources.contains(doc.path)) {
       appendTaskOutput(tr("Breakpoint change will take effect after rebuilding."));
     } else {
       std::erase_if(debugBreakpoints, matches);
       if (added) debugBreakpoints.push_back(location);
-      debugger.breakpoints(debugBreakpoints);
+      if (debugActive()) debugger.breakpoints(debugBreakpoints);
     }
   }
   doc.editor->redraw();
