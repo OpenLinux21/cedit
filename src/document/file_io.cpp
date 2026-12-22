@@ -101,7 +101,8 @@ bool readFile(const fs::path &path, FileData &out, std::string &err) {
 }
 
 // Write a temporary file, then atomically replace the resolved target.
-bool writeFile(const fs::path &path, const std::string &data, std::string &err) {
+bool writeFile(const fs::path &path, const std::string &data, std::string &err,
+               std::optional<fs::file_time_type> expected) {
   std::error_code ec;
   fs::path target = path;
   const auto entry = fs::symlink_status(path, ec);
@@ -121,6 +122,18 @@ bool writeFile(const fs::path &path, const std::string &data, std::string &err) 
     if (!fs::is_regular_file(status)) { err = tr("Target is not a regular file"); return false; }
     if (fl_access(u8(target).c_str(), 2) != 0) { err = tr("File is read-only or not writable"); return false; }
   }
+  const auto stillExpected = [&] {
+    if (!expected) return true;
+    std::error_code status;
+    const auto resolved = fs::canonical(path, status);
+    if (!status && resolved == target) {
+      const auto current = fs::last_write_time(resolved, status);
+      if (!status && current == *expected) return true;
+    }
+    err = tr("The file changed again while saving. Try saving again or use Save As.");
+    return false;
+  };
+  if (!stillExpected()) return false;
   fs::path tmp;
   FILE *f = openTemporaryFile(target, tmp);
   if (!f) {
@@ -142,7 +155,7 @@ bool writeFile(const fs::path &path, const std::string &data, std::string &err) 
     fs::file_status st = fs::status(target, ec);
     if (!ec) fs::permissions(tmp, st.permissions(), ec);
   }
-  if (!replaceFile(tmp, target, err)) {
+  if (!stillExpected() || !replaceFile(tmp, target, err)) {
     fs::remove(tmp, ec);
     return false;
   }

@@ -286,6 +286,14 @@ void settingsTest(const fs::path &root) {
   write(source, "\xef\xbb\xbf" "int x;\r\n");
   FileData data;
   require(readFile(source, data, error) && data.bom && data.crlf && data.text == "int x;\n", "UTF-8 BOM and CRLF");
+  const auto stamp = fs::last_write_time(source);
+  fs::last_write_time(source, stamp - 10s);
+  require(!writeFile(source, "obsolete", error, stamp), "save refuses a changed file after overwrite confirmation");
+  const auto confirmed = fs::last_write_time(source);
+  fs::remove(source);
+  require(!writeFile(source, "obsolete", error, confirmed) && !fs::exists(source),
+          "save refuses to recreate a file removed after overwrite confirmation");
+  write(source, "\xef\xbb\xbf" "int x;\r\n");
 
   const auto link = root / "linked.c";
   std::error_code linkError;

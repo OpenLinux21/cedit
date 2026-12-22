@@ -176,7 +176,7 @@ void App::chooseOpen() {
   else if (r < 0) error(tr("Open failed"), fc.errmsg());
 }
 
-bool App::writeDoc(Doc &d, const fs::path &path) {
+bool App::writeDoc(Doc &d, const fs::path &path, std::optional<fs::file_time_type> expected) {
   if (treeOperation) return false;
   std::string text = d.content();
   std::string out = d.bom ? "\xEF\xBB\xBF" : "";
@@ -189,7 +189,7 @@ bool App::writeDoc(Doc &d, const fs::path &path) {
     out += text;
   }
   std::string err;
-  if (!writeFile(path, out, err)) {
+  if (!writeFile(path, out, err, expected)) {
     error(tr("Save failed"), message("{0}\n{1}\n\nYour changes are still in the editor.", {u8(path), err}));
     return false;
   }
@@ -243,7 +243,7 @@ bool App::save(Doc &d) {
                   escLabel(message("'{0}' was modified by another program. Overwrite it?", {d.name()})).c_str()) != 1)
       return false;
   }
-  return writeDoc(d, d.path);
+  return writeDoc(d, d.path, now);
 }
 
 bool App::saveAs(Doc &d) {

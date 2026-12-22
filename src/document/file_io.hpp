@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -19,4 +20,5 @@ struct FileData {
 };
 
 bool readFile(const fs::path &path, FileData &out, std::string &error);
-bool writeFile(const fs::path &path, const std::string &data, std::string &error);
+bool writeFile(const fs::path &path, const std::string &data, std::string &error,
+               std::optional<fs::file_time_type> expected = {});

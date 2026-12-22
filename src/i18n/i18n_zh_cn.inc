@@ -173,6 +173,7 @@
 {"File is not valid UTF-8; not opened to avoid corrupting it", "文件不是有效的 UTF-8，为避免损坏未打开"},
 {"Target is a directory", "目标是一个目录"},
 {"Target is not a regular file", "目标不是普通文件"},
+{"The file changed again while saving. Try saving again or use Save As.", "保存时文件再次发生变化。请重试保存或使用另存为。"},
 {"Cannot resolve save target: {0}", "无法解析保存目标：{0}"},
 {"File is read-only or not writable", "文件为只读或不可写"},
 {"Cannot create temporary file: {0}", "无法创建临时文件：{0}"},

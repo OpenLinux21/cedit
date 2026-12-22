@@ -159,7 +159,7 @@ public:
 
   void chooseOpen();
 
-  bool writeDoc(Doc &d, const fs::path &path);
+  bool writeDoc(Doc &d, const fs::path &path, std::optional<fs::file_time_type> expected = {});
 
   bool save(Doc &d);
 
