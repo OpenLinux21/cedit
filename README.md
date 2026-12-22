@@ -129,7 +129,11 @@ detach into a different session are outside that cleanup.
 
 libclang colors tokens from the current buffer. It shares the active project's
 compilation commands with clangd, including working directories, include paths,
-macros and language modes. Headers use an observed including source file when
+macros and language modes. Commands are extended with the system include paths,
+macros, target and language defaults that the compiler driver injects implicitly
+(queried once per compiler and refreshed when the toolchain changes), so
+analysis matches a real build behind compiler wrappers such as Nix's without
+hardcoding any toolchain location. Headers use an observed including source file when
 available, then nearby matching sources. Open files are reanalyzed when the
 database changes. Use **Compilation Database** in the command palette to
 override discovery, or to return to the active build or a workspace database in

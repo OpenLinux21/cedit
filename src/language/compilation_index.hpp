@@ -1,6 +1,7 @@
 #pragma once
 
 #include "language.hpp"
+#include "toolchain_probe.hpp"
 
 #include <map>
 #include <optional>
@@ -14,7 +15,10 @@ struct CompileCommand {
   bool operator==(const CompileCommand &other) const;
 };
 
-// The language worker loads a database on first use and after its on-disk stamp changes.
+// The language worker loads a database on first use and after its on-disk
+// stamp changes. Commands carry the arguments the compiler driver injects
+// implicitly (system include paths, macros, target), so in-process parsing
+// sees the same view as a real build even behind Nix-style wrappers.
 class CompilationIndex {
 public:
   void workspace(fs::path root, fs::path directory, std::string configuration);
@@ -27,6 +31,7 @@ private:
     fs::file_time_type mtime{};
     std::uintmax_t size = 0;
     bool loaded = false;
+    bool outdated = false; // probed toolchain knowledge changed; reload even when the file stamp matches
     std::map<fs::path, CompileCommand> commands;
     std::multimap<fs::path, fs::path> stems, directories;
     std::map<fs::path, std::set<fs::path>> owners, includes;
@@ -35,4 +40,5 @@ private:
   std::string configuration;
   std::map<fs::path, fs::path> sources;
   std::map<fs::path, Database> databases;
+  ToolchainProbe probe;
 };

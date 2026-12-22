@@ -523,6 +523,119 @@ void databaseTest(const fs::path &root) {
   }
 }
 
+void toolchainTest(const fs::path &root, const fs::path &compiler) {
+  // A compiler wrapper, the way Nix builds them: a script that executes the
+  // real compiler with flags a compilation database never shows. In-process
+  // parsing only sees the database, so the probe must recover the injected
+  // system include paths and macros by asking the wrapper itself.
+  AnalysisFixture fixture;
+
+  const auto workspace = root / "wrapped";
+  const auto wrapper = workspace / "bin" / "clang++";
+  const auto include = workspace / "sdk";
+  const auto source = workspace / "app.cpp";
+  write(include / "wrapped.h", "#define WRAP_SDK 7\n");
+  const auto writeWrapper = [&](const std::string &layer) {
+    write(wrapper, "#!/bin/sh\nexec '" + u8(compiler) + "' -isystem '" + u8(include) +
+                       "' -DWRAPPER_LAYER=" + layer + " \"$@\"\n");
+    std::error_code error;
+    fs::permissions(wrapper, fs::perms::owner_all | fs::perms::group_exec | fs::perms::others_exec,
+                    error);
+    require(!error, "make the fake compiler wrapper executable");
+  };
+  writeWrapper("1");
+  const auto text = [](const std::string &layer) {
+    return "#include <stddef.h>\n#include <wrapped.h>\n#if WRAPPER_LAYER != " + layer +
+           "\n#error wrong wrapper layer\n#endif\nstatic_assert(WRAP_SDK == 7, \"wrapped\");\n";
+  };
+  const nlohmann::json command = {
+      {"directory", u8(workspace)}, {"file", u8(source)},
+      {"arguments", {u8(wrapper), "-std=c++17", "-c", u8(source)}}};
+  write(workspace / "build" / "compile_commands.json", nlohmann::json::array({command}).dump());
+
+  fixture.analysis.workspace(workspace, workspace / "build");
+  fixture.analysis.analyze({1, 1, source, SourceLanguage::Cpp, text("1")});
+  for (const auto &result : fixture.wait(1, 1)) {
+    if (result.hasStyles) {
+      const auto hasStyle = [&](std::string_view word, char style) {
+        const auto begin = text("1").find(word);
+        return begin != text("1").npos &&
+               result.styles.compare(begin, word.size(), std::string(word.size(), style)) == 0;
+      };
+      require(hasStyle("WRAP_SDK", Macro), "libclang resolves headers a wrapper injects");
+      continue;
+    }
+    require(result.status == AnalysisStatus::Ready, "clangd analyzed through the wrapper");
+    const auto errors = std::count_if(result.diagnostics.begin(), result.diagnostics.end(),
+                                      [](const auto &diag) { return diag.level == Level::Error; });
+    require(errors == 0, "wrapper system headers and macros reach clangd without cascade errors");
+  }
+
+  // Replacing the wrapper with another layer must invalidate the probe cache
+  // without touching the compilation database.
+  writeWrapper("2");
+  const auto stamp = fs::last_write_time(wrapper);
+  fs::last_write_time(wrapper, stamp + std::chrono::seconds(2));
+  fixture.analysis.analyze({1, 2, source, SourceLanguage::Cpp, text("2")});
+  for (const auto &result : fixture.wait(1, 2)) {
+    if (result.hasStyles) continue;
+    const auto errors = std::count_if(result.diagnostics.begin(), result.diagnostics.end(),
+                                      [](const auto &diag) { return diag.level == Level::Error; });
+    require(errors == 0, "a changed wrapper refreshes the probed arguments");
+  }
+
+  // A bare compiler name resolves through PATH, so entering another shell
+  // environment repoints the probe without any Nix-specific knowledge.
+  const auto bare = root / "bare";
+  write(bare / "sdk" / "only.h", "#define BARE_ONLY 3\n");
+  write(bare / "bin" / "clang++",
+        "#!/bin/sh\nexec '" + u8(compiler) + "' -isystem '" + u8(bare / "sdk") +
+            "' -DBARE_LAYER=1 \"$@\"\n");
+  std::error_code permissionError;
+  fs::permissions(bare / "bin" / "clang++",
+                  fs::perms::owner_all | fs::perms::group_exec | fs::perms::others_exec,
+                  permissionError);
+  require(!permissionError, "make the PATH compiler executable");
+  const auto bareSource = bare / "main.cpp";
+  const std::string bareText = "#include <only.h>\n#if BARE_LAYER != 1\n#error bare compiler unresolved\n"
+                               "#endif\nstatic_assert(BARE_ONLY == 3, \"bare\");\n";
+  const nlohmann::json bareCommand = {
+      {"directory", u8(bare)}, {"file", u8(bareSource)},
+      {"arguments", {"clang++", "-c", u8(bareSource)}}};
+  write(bare / "build" / "compile_commands.json", nlohmann::json::array({bareCommand}).dump());
+  const char *search = std::getenv("PATH");
+  environment("PATH", fs::path(u8(bare / "bin") + ":" + (search ? search : "")));
+  fixture.analysis.workspace(bare, bare / "build");
+  fixture.analysis.analyze({2, 1, bareSource, SourceLanguage::Cpp, bareText});
+  for (const auto &result : fixture.wait(2, 1)) {
+    if (result.hasStyles) {
+      const auto begin = bareText.find("BARE_ONLY");
+      require(begin != bareText.npos &&
+                  result.styles.compare(begin, 9, std::string(9, Macro)) == 0,
+              "a bare compiler name probes through PATH");
+      continue;
+    }
+    const auto errors = std::count_if(result.diagnostics.begin(), result.diagnostics.end(),
+                                      [](const auto &diag) { return diag.level == Level::Error; });
+    require(errors == 0, "clangd uses the PATH-resolved compiler flags");
+  }
+
+  // An unusable compiler degrades to the previous behavior instead of
+  // blocking analysis.
+  const auto broken = root / "broken";
+  const auto brokenSource = broken / "main.cpp";
+  const nlohmann::json brokenCommand = {
+      {"directory", u8(broken)}, {"file", u8(brokenSource)},
+      {"arguments", {u8(broken / "missing" / "cxx"), "-c", u8(brokenSource)}}};
+  write(broken / "build" / "compile_commands.json", nlohmann::json::array({brokenCommand}).dump());
+  fixture.analysis.workspace(broken, broken / "build");
+  fixture.analysis.analyze({3, 1, brokenSource, SourceLanguage::Cpp,
+                            "int fallback(void) { return 1; }\n"});
+  for (const auto &result : fixture.wait(3, 1))
+    if (result.hasStyles)
+      require(!result.styles.empty(), "an unresolvable compiler keeps editing alive");
+}
+
 std::vector<project::Event> waitForJob(project::Jobs &jobs, std::function<void(const project::Event &)> onEvent = {}) {
   const auto deadline = std::chrono::steady_clock::now() + 10s;
   std::vector<project::Event> collected;
@@ -781,6 +894,7 @@ int main(int argc, char **argv) {
     else if (test == "document") documentStateTest();
     else if (test == "project") projectTest(directory.root);
     else if (test == "database") databaseTest(directory.root);
+    else if (test == "toolchain" && argc == 3) toolchainTest(directory.root, fromU8(argv[2]));
     else if (test == "bear") bearTest(directory.root);
     else if (test == "debug" && argc == 4) debugTest(directory.root, fromU8(argv[2]), fromU8(argv[3]));
     else if (test == "language" || test == "missing-clangd") languageTest(directory.root, test == "language");
