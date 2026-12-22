@@ -140,15 +140,24 @@ void App::debugCommand(Cmd command) {
 
 void App::toggleBreakpoint(const Doc &doc, int line) {
   const project::Location location{doc.path, line, 1};
-  const auto item = std::find_if(breakpoints.begin(), breakpoints.end(),
-                                 [&](const auto &other) { return sameLocation(other, location); });
-  if (item == breakpoints.end()) {
+  const auto matches = [&](const auto &other) { return sameLocation(other, location); };
+  const auto item = std::find_if(breakpoints.begin(), breakpoints.end(), matches);
+  const bool added = item == breakpoints.end();
+  if (added) {
     breakpoints.push_back(location);
     appendTaskOutput(tr("Breakpoint added."), location);
   } else {
     breakpoints.erase(item);
     appendTaskOutput(tr("Breakpoint removed."), location);
   }
-  if (debugActive()) debugger.breakpoints(breakpoints);
+  if (debugActive()) {
+    if (editedDebugSources.contains(doc.path)) {
+      appendTaskOutput(tr("Breakpoint change will take effect after rebuilding."));
+    } else {
+      std::erase_if(debugBreakpoints, matches);
+      if (added) debugBreakpoints.push_back(location);
+      debugger.breakpoints(debugBreakpoints);
+    }
+  }
   doc.editor->redraw();
 }

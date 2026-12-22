@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -334,6 +335,22 @@ void Debugger::State::work() {
 
 Debugger::Debugger() : state(std::make_unique<State>()) {}
 Debugger::~Debugger() { stop(); }
+
+void moveBreakpointsForEdit(std::vector<project::Location> &points, const fs::path &file,
+                            int firstLine, int removedLines, int insertedLines, bool atLineStart) {
+  if (removedLines == insertedLines) return;
+  std::set<int> seen;
+  for (auto it = points.begin(); it != points.end();) {
+    if (it->file != file || it->line < firstLine) {
+      ++it;
+      continue;
+    }
+    if (it->line > firstLine + removedLines) it->line += insertedLines - removedLines;
+    else if (it->line != firstLine || atLineStart) it->line = firstLine + insertedLines;
+    if (seen.insert(it->line).second) ++it;
+    else it = points.erase(it);
+  }
+}
 
 void Debugger::start(project::Launch launch, std::vector<project::Location> breakpoints) {
   {

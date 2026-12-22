@@ -51,6 +51,8 @@ public:
   debug::Status debugStatus = debug::Status::Idle;
   debug::Event debugSnapshot{debug::Event::Kind::Snapshot};
   std::vector<project::Location> breakpoints;
+  std::vector<project::Location> debugBreakpoints; // coordinates in the running build
+  std::set<fs::path> editedDebugSources;
   std::vector<debug::Breakpoint> installedBreakpoints;
   bool debugActive() const;
 

@@ -391,6 +391,7 @@
 {"Save the file before setting a breakpoint.", "请先保存文件再设置断点。"},
 {"Breakpoint added.", "已添加断点。"},
 {"Breakpoint removed.", "已移除断点。"},
+{"Breakpoint change will take effect after rebuilding.", "断点更改将在重新构建后生效。"},
 {"Breakpoints", "断点"},
 {"Call Stack and Locals", "调用栈和局部变量"},
 {"File Tree", "文件树"},

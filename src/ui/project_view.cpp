@@ -278,7 +278,9 @@ void App::projectTimer(void *data) {
   }
   if (launch) {
     app.debugStatus = debug::Status::Starting;
-    app.debugger.start(*launch, app.breakpoints);
+    app.debugBreakpoints = app.breakpoints;
+    app.editedDebugSources.clear();
+    app.debugger.start(*launch, app.debugBreakpoints);
   }
   app.debugEvents();
   if (busy != app.projectBusy || debug != app.debugStatus) app.updateToolbar();

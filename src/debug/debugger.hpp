@@ -15,6 +15,11 @@ struct Breakpoint {
   std::string number;
 };
 
+// Keep source breakpoints aligned with a text edit. The first affected line is
+// one-based; edits starting at its beginning follow the surviving text.
+void moveBreakpointsForEdit(std::vector<project::Location> &points, const fs::path &file,
+                            int firstLine, int removedLines, int insertedLines, bool atLineStart);
+
 struct Frame {
   project::Location source;
   std::string function;

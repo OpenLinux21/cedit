@@ -241,6 +241,16 @@ void settingsTest(const fs::path &root) {
     require(!writeFile(link, "int z;\n", error) && fs::is_symlink(link) && !fs::exists(source),
             "saving through a dangling symlink fails without replacing it");
   }
+
+  std::vector<project::Location> points{{source, 2, 1}, {source, 4, 1}, {link, 4, 1}};
+  debug::moveBreakpointsForEdit(points, source, 2, 0, 2, true);
+  require(points[0].line == 4 && points[1].line == 6 && points[2].line == 4,
+          "line start insertions move the affected and subsequent breakpoints in one file");
+  debug::moveBreakpointsForEdit(points, source, 4, 0, 1, false);
+  require(points[0].line == 4 && points[1].line == 7, "splitting a line keeps its existing breakpoint");
+  debug::moveBreakpointsForEdit(points, source, 4, 3, 0, true);
+  require(points.size() == 2 && points[0].line == 4 && points[1].file == link,
+          "deleting multiple lines merges breakpoints that land on the same line");
 }
 
 struct AnalysisFixture {

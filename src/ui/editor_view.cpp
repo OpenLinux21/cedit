@@ -306,8 +306,18 @@ void App::modifiedCb(int pos, int inserted, int deleted, int, const char *remove
   if (inserted == 0 && deleted == 0) return;
   Doc &d = *static_cast<Doc *>(data);
   App &app = *instance;
-  d.lineCount += d.text->count_lines(pos, pos + inserted);
-  if (removed) d.lineCount -= static_cast<int>(std::count(removed, removed + deleted, '\n'));
+  const int insertedLines = d.text->count_lines(pos, pos + inserted);
+  const int removedLines = removed ? static_cast<int>(std::count(removed, removed + deleted, '\n')) : 0;
+  d.lineCount += insertedLines - removedLines;
+  if (!d.path.empty() && insertedLines != removedLines) {
+    if (app.debugActive()) app.editedDebugSources.insert(d.path);
+    if (!app.breakpoints.empty()) {
+      const int first = d.text->count_lines(0, pos) + 1;
+      debug::moveBreakpointsForEdit(app.breakpoints, d.path, first, removedLines, insertedLines,
+                                    d.text->line_start(pos) == pos);
+      d.editor->redraw();
+    }
+  }
   d.style->unselect();
   // Keep old colors aligned until the background worker refreshes them.
   d.style->replace(pos, pos + deleted, std::string(static_cast<size_t>(inserted), Plain).c_str());

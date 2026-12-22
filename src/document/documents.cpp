@@ -372,7 +372,12 @@ void App::moveOpenDocuments(const fs::path &from, const fs::path &to) {
   };
   bool changed = false;
   for (auto &doc : docs) {
+    const auto previous = doc->path;
     if (!move(doc->path)) continue;
+    if (debugActive()) {
+      editedDebugSources.insert(previous);
+      editedDebugSources.insert(doc->path);
+    }
     analysis.close(doc->id);
     ++doc->rev;
     doc->diags.clear();
@@ -388,9 +393,7 @@ void App::moveOpenDocuments(const fs::path &from, const fs::path &to) {
   settings.recentFiles.erase(std::remove_if(recent.begin(), recent.end(), [&](const auto &path) {
     return !seen.insert(path).second;
   }), recent.end());
-  bool breakpointsMoved = false;
-  for (auto &point : breakpoints) breakpointsMoved = move(point.file) || breakpointsMoved;
-  if (breakpointsMoved && debugActive()) debugger.breakpoints(breakpoints);
+  for (auto &point : breakpoints) move(point.file);
   if (changed) {
     refreshAll();
     scheduleCheck();
