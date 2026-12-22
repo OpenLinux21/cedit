@@ -36,6 +36,8 @@ const std::vector<CommandSpec> &commandSpecs() {
     {CMD_TOGGLE_FOLD, "editor.toggleFold", "&Edit/Toggle Code Fold", FL_CTRL | FL_SHIFT | (FL_F + 12), 0, true},
     {CMD_REPLACE, "edit.replace", "&Edit/&Replace...", FL_CTRL | 'h', 0, true},
     {CMD_GOTO, "edit.goto", "&Edit/&Go to Line...", FL_CTRL | 'g', FL_MENU_DIVIDER, true},
+    {CMD_DEFINITION, "editor.definition", "&Edit/Go to Definition", FL_F + 12, 0, true},
+    {CMD_NAVIGATE_BACK, "editor.navigateBack", "&Edit/Go Back", FL_ALT | FL_Left, FL_MENU_DIVIDER},
     {CMD_PREFERENCES, "app.preferences", "&Edit/&Settings...", FL_CTRL | ','},
     {CMD_WRAP, "view.wrap", "&View/&Word Wrap", 0, 0, false, false},
     {CMD_PANEL, "view.problems", "&View/&Problems Panel", FL_CTRL | 'j', FL_MENU_TOGGLE},

@@ -70,6 +70,10 @@ void App::resultsReady(void *data) {
   for (AnalysisResult &r : app.analysis.take()) {
     Doc *d = app.byId(r.id);
     if (!d || r.revision != d->rev) continue;
+    if (r.definition) {
+      app.definitionReady(r, *d);
+      continue;
+    }
     if (r.hasStyles) {
       d->baseStyles = std::move(r.styles);
       d->structure = std::move(r.structure);

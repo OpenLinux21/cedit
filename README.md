@@ -70,6 +70,7 @@ build variables independently of **Run Profiles**.
 | Quick open by name or workspace-relative path | `Ctrl+P` |
 | Find text across workspace files | `Ctrl+Alt+F` |
 | Search symbols in the current C/C++ file | `Ctrl+Alt+O` |
+| Go to definition (clangd) / go back | `F12` / `Alt+Left` |
 | Toggle folding at the current block header | `Ctrl+Shift+F12` |
 | Cycle focus through the file tree, editor and visible problems | `F6` / `Shift+F6` |
 | Check syntax now | `F7` |

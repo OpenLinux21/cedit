@@ -324,6 +324,19 @@ struct AnalysisFixture {
     }
     return collected;
   }
+
+  AnalysisResult waitDefinition(unsigned long request) {
+    const auto deadline = std::chrono::steady_clock::now() + 8s;
+    for (;;) {
+      {
+        std::unique_lock lock(mutex);
+        require(signal.wait_until(lock, deadline, [this] { return signals > 0; }), "definition lookup timed out");
+        signals = 0;
+      }
+      for (auto &item : analysis.take())
+        if (item.definition && item.definition->request == request) return std::move(item);
+    }
+  }
 };
 
 void languageTest(const fs::path &root, bool serverAvailable) {
@@ -334,7 +347,8 @@ void languageTest(const fs::path &root, bool serverAvailable) {
 
   const auto file = root / fromU8("代码 test.cpp"), database = root / "build";
   write(file, "int main() { return 0; }\n");
-  write(root / "include" / "project.hpp", "constexpr int answer = 42;\n");
+  const auto header = root / "include" / fromU8("项目 space.hpp");
+  write(header, "/* 中😀 */ constexpr int answer = 42;\n");
   const nlohmann::json command = {
     {"directory", u8(root)}, {"file", u8(file)},
     {"arguments", {"clang++", "-std=c++20", "-DCEDIT_TEST=1", "-I", u8(root / "include"), "-c", u8(file)}}
@@ -343,7 +357,7 @@ void languageTest(const fs::path &root, bool serverAvailable) {
 
   AnalysisFixture fixture;
   fixture.analysis.workspace(root, database);
-  const std::string text = "#include \"project.hpp\"\n#ifndef CEDIT_TEST\n#error Wrong compilation database\n"
+  const std::string text = "#include \"项目 space.hpp\"\n#ifndef CEDIT_TEST\n#error Wrong compilation database\n"
                              "#endif\nnamespace demo { int f() { /* 中😀 */ return missing + answer; } }\n"
                             "#define LOCAL_LIMIT 5\n"
                             "struct Widget { int field; };\n"
@@ -395,13 +409,29 @@ void languageTest(const fs::path &root, bool serverAvailable) {
              diag.message.find("missing") != std::string::npos;
      }), "diagnostic has a character column and a UTF-8 byte range");
   }
-  if (!serverAvailable) return;
+  if (!serverAvailable) {
+    fixture.analysis.findDefinition({1, 1, file, SourceLanguage::Cpp, text},
+                                    static_cast<int>(text.find("answer")), 1);
+    require(fixture.waitDefinition(1).status == AnalysisStatus::ServerUnavailable,
+            "definition lookup handles missing clangd");
+    return;
+  }
   auto corrected = text;
   corrected.replace(corrected.find("missing + "), 10, "");
-  fixture.analysis.analyze({1, 2, file, SourceLanguage::Cpp, std::move(corrected)});
+  fixture.analysis.analyze({1, 2, file, SourceLanguage::Cpp, corrected});
   for (const auto &result : fixture.wait(1, 2))
     if (!result.hasStyles)
       require(result.status == AnalysisStatus::Ready && result.diagnostics.empty(), "fixed revision clears diagnostics");
+  fixture.analysis.findDefinition({1, 2, file, SourceLanguage::Cpp, corrected},
+                                  static_cast<int>(corrected.find("answer")), 2);
+  const auto definition = fixture.waitDefinition(2);
+  require(definition.id == 1 && definition.revision == 2 && definition.status == AnalysisStatus::Ready &&
+          !definition.definition->locations.empty(), "definition lookup returns the matching snapshot and request");
+  const auto &location = definition.definition->locations.front();
+  require(samePath(location.file, header) && location.line == 0 &&
+          static_cast<size_t>(location.character) == (location.utf8 ? std::string_view("/* 中😀 */ constexpr int ").size()
+                                                                  : std::u16string_view(u"/* 中😀 */ constexpr int ").size()),
+          "definition lookup decodes UTF-8 paths and preserves clangd position encoding");
   fixture.analysis.close(1);
   const std::string cText = "int f(void) { return undeclared_c_name; }\n";
   fixture.analysis.analyze({2, 1, {}, SourceLanguage::C, cText});

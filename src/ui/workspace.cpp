@@ -398,6 +398,7 @@ bool App::setWorkspace(const fs::path &p) {
   breakpoints.clear();
   installedBreakpoints.clear();
   workspace = abs;
+  navigationHistory.clear();
   if (cancelQuickIndex) *cancelQuickIndex = true;
   indexedFiles.reset();
   quickIndexedAt = {};

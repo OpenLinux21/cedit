@@ -13,12 +13,14 @@ bool App::commandAvailable(Cmd command) {
     auto *doc = current();
     return doc && doc->editor->canFold(doc->editor->sourceCursor());
   }
-  if (command == CMD_FILE_SYMBOLS) {
+  if (command == CMD_FILE_SYMBOLS || command == CMD_DEFINITION) {
     auto *doc = current();
-    return doc && doc->language() != SourceLanguage::None;
+    return doc && doc->language() != SourceLanguage::None &&
+           (command != CMD_DEFINITION || doc->text->length() <= 2 * 1024 * 1024);
   }
   switch (command) {
     case CMD_FIND_IN_FILES: return !workspace.empty();
+    case CMD_NAVIGATE_BACK: return !navigationHistory.empty();
     case CMD_CANCEL_BUILD: return projectBusy || (debugActive() && debugStatus != debug::Status::Stopping);
     case CMD_BUILD_PROFILE: case CMD_SELECT_BUILD_CONFIGURATION: case CMD_BUILD_TARGET:
     case CMD_CONFIGURE_PROJECT: case CMD_BUILD: case CMD_RUN: case CMD_BUILD_RUN:

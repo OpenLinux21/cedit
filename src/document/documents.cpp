@@ -394,6 +394,7 @@ void App::moveOpenDocuments(const fs::path &from, const fs::path &to) {
     return !seen.insert(path).second;
   }), recent.end());
   for (auto &point : breakpoints) move(point.file);
+  for (auto &location : navigationHistory) move(location.file);
   if (changed) {
     refreshAll();
     scheduleCheck();

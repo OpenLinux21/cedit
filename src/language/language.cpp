@@ -68,12 +68,14 @@ void collectBrackets(const std::string &text, const std::string &styles, SourceS
 
 struct LanguageAnalysis::State {
   struct Workspace { fs::path root, database; std::string configuration; };
+  struct Lookup { SourceSnapshot snapshot; int position; unsigned long request; };
   std::mutex mutex;
   std::condition_variable changed;
   bool stopped = false;
   std::function<void()> wake;
   std::optional<Workspace> newWorkspace;
   std::optional<SourceSnapshot> pending;
+  std::optional<Lookup> lookup;
   std::set<int> closed;
   std::vector<AnalysisResult> results;
   std::thread thread;
@@ -123,16 +125,18 @@ struct LanguageAnalysis::State {
     for (;;) {
       std::optional<Workspace> workspace;
       std::optional<SourceSnapshot> snapshot;
+      std::optional<Lookup> definition;
       std::set<int> closing;
       {
         std::unique_lock lock(mutex);
-        auto ready = [&] { return stopped || newWorkspace || pending || !closed.empty(); };
+        auto ready = [&] { return stopped || newWorkspace || pending || lookup || !closed.empty(); };
         if (clangd && clangd->needsPolling()) changed.wait_for(lock, 40ms, ready);
         else if (!open.empty()) changed.wait_until(lock, nextCheck, ready);
         else changed.wait(lock, ready);
         if (stopped) break;
         workspace = std::exchange(newWorkspace, std::nullopt);
         snapshot = std::exchange(pending, std::nullopt);
+        definition = std::exchange(lookup, std::nullopt);
         closing.swap(closed);
       }
       if (workspace) {
@@ -155,6 +159,7 @@ struct LanguageAnalysis::State {
         snapshot.reset();
       bool refreshed = false;
       if (snapshot) refreshed = database.refresh(snapshot->path);
+      if (definition) refreshed = database.refresh(definition->snapshot.path) || refreshed;
       if (Clock::now() >= nextCheck) {
         nextCheck = Clock::now() + 750ms;
         for (const auto &[id, source] : open)
@@ -186,6 +191,21 @@ struct LanguageAnalysis::State {
             parse(source);
         }
       }
+      if (definition) {
+        const auto &source = definition->snapshot;
+        const auto live = open.find(source.id);
+        if (live == open.end() || live->second.revision <= source.revision) {
+          if (live == open.end() || live->second.revision < source.revision) {
+            parse(source);
+            if (source.text.size() <= 2 * 1024 * 1024) open.insert_or_assign(source.id, source);
+            else {
+              open.erase(source.id);
+              applied.erase(source.id);
+            }
+          }
+          clangd->findDefinition(source, definition->position, definition->request);
+        }
+      }
       deliver(clangd->poll());
     }
     clangd.reset();
@@ -203,6 +223,7 @@ void LanguageAnalysis::workspace(fs::path root, fs::path compilationDirectory, s
     state->newWorkspace = State::Workspace{std::move(root), std::move(compilationDirectory),
                                            std::move(configuration)};
     state->pending.reset();
+    state->lookup.reset();
     state->results.clear();
   }
   state->changed.notify_one();
@@ -216,11 +237,20 @@ void LanguageAnalysis::analyze(SourceSnapshot snapshot) {
   state->changed.notify_one();
 }
 
+void LanguageAnalysis::findDefinition(SourceSnapshot snapshot, int position, unsigned long request) {
+  {
+    std::lock_guard lock(state->mutex);
+    state->lookup = State::Lookup{std::move(snapshot), position, request};
+  }
+  state->changed.notify_one();
+}
+
 void LanguageAnalysis::close(int id) {
   {
     std::lock_guard lock(state->mutex);
     state->closed.insert(id);
     if (state->pending && state->pending->id == id) state->pending.reset();
+    if (state->lookup && state->lookup->snapshot.id == id) state->lookup.reset();
   }
   state->changed.notify_one();
 }

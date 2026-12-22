@@ -83,6 +83,13 @@ public:
   std::optional<TreeOperation> treeOperation;
   bool treePrompt = false;
   std::vector<Diag> shown; // entries matching the rows of the problem panel
+  struct EditorLocation {
+    int id, line, byteColumn;
+    fs::path file;
+  };
+  std::vector<EditorLocation> navigationHistory;
+  unsigned long definitionRequest = 0;
+  int definitionPosition = 0;
 
   Fl_Double_Window *findWin = nullptr;
   Fl_Input *findIn = nullptr, *replIn = nullptr;
@@ -213,6 +220,9 @@ public:
 
   void jumpTo(Doc &d, int line, int col);
   void fileSymbols();
+  void goToDefinition();
+  void definitionReady(const AnalysisResult &result, Doc &source);
+  void navigateBack();
 
   void togglePanel();
 

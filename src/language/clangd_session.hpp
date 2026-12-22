@@ -8,6 +8,7 @@ public:
   ClangdSession(fs::path root, fs::path compilationDirectory);
   ~ClangdSession();
   void update(SourceSnapshot snapshot, std::optional<CompileCommand> command);
+  void findDefinition(const SourceSnapshot &snapshot, int position, unsigned long request);
   void close(int id);
   std::vector<AnalysisResult> poll();
   bool needsPolling() const;

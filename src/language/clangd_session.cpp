@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <thread>
 #include <utility>
@@ -35,6 +36,33 @@ std::string fileUri(const fs::path &path) {
     }
   }
   return uri;
+}
+
+fs::path filePath(std::string_view uri) {
+  if (!uri.starts_with("file://")) return {};
+  uri.remove_prefix(7);
+  std::string decoded;
+  for (size_t i = 0; i < uri.size(); ++i) {
+    char ch = uri[i];
+    if (ch == '%') {
+      if (i + 2 >= uri.size()) return {};
+      unsigned code = 0;
+      const auto end = uri.data() + i + 3;
+      const auto hex = std::from_chars(uri.data() + i + 1, end, code, 16);
+      if (hex.ec != std::errc{} || hex.ptr != end || code == 0) return {};
+      ch = static_cast<char>(code);
+      i += 2;
+    }
+    if (ch == '\0') return {};
+    decoded += ch;
+  }
+  if (decoded.starts_with("localhost/")) decoded.erase(0, 9);
+#ifdef _WIN32
+  if (!decoded.empty() && decoded.front() != '/') decoded.insert(0, "//");
+  else if (decoded.size() > 2 && decoded[2] == ':') decoded.erase(0, 1);
+#endif
+  auto path = fromU8(decoded);
+  return path.is_absolute() ? path : fs::path{};
 }
 
 int byteColumn(std::string_view text, size_t start, size_t units, bool utf8) {
@@ -67,12 +95,21 @@ struct ClangdSession::State {
     bool commandChanged = false;
     int version = 0;
   };
+  struct Lookup {
+    AnalysisResult result;
+    int position;
+    unsigned long rpc = 0;
+    Clock::time_point deadline{};
+    std::map<std::string, std::pair<int, unsigned long>> targetRevisions;
+  };
   fs::path root, compilationDirectory;
   std::unique_ptr<ChildProcess> child;
   std::map<int, Document> documents;
   std::vector<AnalysisResult> results;
   std::string input;
   int version = 0;
+  unsigned long nextRequest = shutdownId;
+  std::optional<Lookup> lookup;
   bool initialized = false, failed = false, utf8 = false, shutdown = false;
   Clock::time_point deadline;
 
@@ -91,6 +128,83 @@ struct ClangdSession::State {
     for (const auto &[id, document] : documents)
       results.push_back(resultFor(document.source, AnalysisStatus::ServerUnavailable));
     documents.clear();
+    finishDefinition(AnalysisStatus::ServerUnavailable);
+  }
+
+  void finishDefinition(AnalysisStatus status) {
+    if (!lookup) return;
+    lookup->result.status = status;
+    results.push_back(std::move(lookup->result));
+    lookup.reset();
+  }
+
+  bool sendDefinition() {
+    if (!lookup || lookup->rpc) return true;
+    const auto source = documents.find(lookup->result.id);
+    if (source == documents.end() || source->second.source.revision != lookup->result.revision) {
+      lookup.reset();
+      return true;
+    }
+    const auto &text = source->second.source.text;
+    const size_t position = static_cast<size_t>(lookup->position);
+    if (position > text.size()) {
+      finishDefinition(AnalysisStatus::ServerUnavailable);
+      return true;
+    }
+    const size_t line = std::count(text.begin(), text.begin() + position, '\n');
+    const auto newline = position ? text.rfind('\n', position - 1) : text.npos;
+    const size_t start = newline == text.npos ? 0 : newline + 1;
+    size_t units = position - start;
+    if (!utf8) {
+      units = 0;
+      for (size_t i = start; i < position; ++i) {
+        const auto ch = static_cast<unsigned char>(text[i]);
+        if ((ch & 0xc0) != 0x80) units += ch >= 0xf0 ? 2 : 1;
+      }
+    }
+    for (const auto &[id, document] : documents)
+      lookup->targetRevisions.emplace(document.uri, std::pair{id, document.source.revision});
+    lookup->rpc = ++nextRequest;
+    lookup->deadline = Clock::now() + std::chrono::seconds(5);
+    return send({{"jsonrpc", "2.0"}, {"id", lookup->rpc}, {"method", "textDocument/definition"},
+                 {"params", {{"textDocument", {{"uri", source->second.uri}}},
+                             {"position", {{"line", line}, {"character", units}}}}}});
+  }
+
+  void readDefinition(const Json &response) {
+    if (!response.contains("result")) {
+      finishDefinition(AnalysisStatus::ServerUnavailable);
+      return;
+    }
+    auto add = [&](const Json &entry) {
+      try {
+        const bool link = entry.contains("targetUri");
+        const auto uri = entry.at(link ? "targetUri" : "uri").get<std::string>();
+        auto file = filePath(uri);
+        if (file.empty()) return;
+        const auto &start = entry.at(link ? "targetSelectionRange" : "range").at("start");
+        const auto line = start.at("line").get<long long>();
+        const auto character = start.at("character").get<long long>();
+        if (line < 0 || character < 0 || line >= std::numeric_limits<int>::max() ||
+            character >= std::numeric_limits<int>::max()) return;
+        DefinitionLocation location{std::move(file), static_cast<int>(line), static_cast<int>(character), utf8};
+        if (const auto target = lookup->targetRevisions.find(uri); target != lookup->targetRevisions.end()) {
+          location.documentId = target->second.first;
+          location.revision = target->second.second;
+        }
+        lookup->result.definition->locations.push_back(std::move(location));
+      } catch (const Json::exception &) {
+        // A malformed location does not invalidate other locations or diagnostics.
+      } catch (const fs::filesystem_error &) {
+        // A URI that cannot be represented on this platform is not an openable location.
+      }
+    };
+    const auto &found = response.at("result");
+    if (found.is_array())
+      for (const auto &entry : found) add(entry);
+    else if (found.is_object())
+      add(found);
+    finishDefinition(AnalysisStatus::Ready);
   }
 
   void launch() {
@@ -192,8 +306,11 @@ struct ClangdSession::State {
       if (!notify("initialized", Json::object())) return false;
       for (auto &[id, document] : documents)
         if (!publish(document)) return false;
+      return sendDefinition();
     } else if (message.contains("id") && message.at("id") == shutdownId) {
       shutdown = true;
+    } else if (lookup && lookup->rpc && message.contains("id") && message.at("id") == lookup->rpc) {
+      readDefinition(message);
     }
     return true;
   }
@@ -278,8 +395,22 @@ void ClangdSession::update(SourceSnapshot source, std::optional<CompileCommand> 
   if (s.initialized && !s.publish(document)) s.fail();
 }
 
+void ClangdSession::findDefinition(const SourceSnapshot &source, int position, unsigned long request) {
+  auto &s = *state;
+  auto result = resultFor(source, AnalysisStatus::Pending);
+  result.definition = DefinitionResult{request, {}};
+  s.lookup = State::Lookup{std::move(result), position};
+  const auto document = s.documents.find(source.id);
+  if (document == s.documents.end() || position < 0 || static_cast<size_t>(position) > source.text.size()) {
+    s.finishDefinition(AnalysisStatus::ServerUnavailable);
+  } else if (s.initialized && !s.sendDefinition()) {
+    s.fail();
+  }
+}
+
 void ClangdSession::close(int id) {
   auto &s = *state;
+  if (s.lookup && s.lookup->result.id == id) s.lookup.reset();
   auto it = s.documents.find(id);
   if (it == s.documents.end()) return;
   if (it->second.version && !s.notify("textDocument/didClose", {{"textDocument", {{"uri", it->second.uri}}}})) {
@@ -293,6 +424,8 @@ std::vector<AnalysisResult> ClangdSession::poll() {
   auto &s = *state;
   if (s.child && (!s.receive() || !s.child->running() || (!s.initialized && Clock::now() > s.deadline)))
     s.fail();
+  if (s.lookup && s.lookup->rpc && Clock::now() > s.lookup->deadline)
+    s.finishDefinition(AnalysisStatus::ServerUnavailable);
   return std::exchange(s.results, {});
 }
 

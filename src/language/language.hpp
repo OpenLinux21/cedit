@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,19 @@ struct SourceSnapshot {
 };
 
 enum class AnalysisStatus { Pending, Ready, ServerUnavailable, TooLarge };
+struct DefinitionLocation {
+  fs::path file;
+  int line, character; // zero-based, in the encoding negotiated with clangd
+  bool utf8;
+  int documentId = 0;
+  unsigned long revision = 0;
+};
+
+struct DefinitionResult {
+  unsigned long request;
+  std::vector<DefinitionLocation> locations;
+};
+
 struct AnalysisResult {
   int id;
   unsigned long revision;
@@ -51,6 +65,7 @@ struct AnalysisResult {
   AnalysisStatus status = AnalysisStatus::Pending;
   bool hasStyles = false;
   SourceStructure structure;
+  std::optional<DefinitionResult> definition;
 };
 
 // UI-thread interface. The wake callback only signals the UI that results can be drained.
@@ -60,6 +75,7 @@ public:
   ~LanguageAnalysis();
   void workspace(fs::path root, fs::path compilationDirectory, std::string configuration = {});
   void analyze(SourceSnapshot snapshot);
+  void findDefinition(SourceSnapshot snapshot, int position, unsigned long request);
   void close(int id);
   std::vector<AnalysisResult> take();
   void stop();

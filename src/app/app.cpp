@@ -232,6 +232,8 @@ void App::command(Cmd c, std::string problemText) {
     case CMD_FIND_IN_FILES: findInFiles(); break;
     case CMD_REPLACE: showFind(true); break;
     case CMD_GOTO: gotoLine(); break;
+    case CMD_DEFINITION: goToDefinition(); break;
+    case CMD_NAVIGATE_BACK: navigateBack(); break;
     case CMD_WRAP:
       wrap = !wrap;
       settings.wrap = wrap;
