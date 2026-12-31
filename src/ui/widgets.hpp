@@ -1,5 +1,6 @@
 #pragma once
 #include "document.hpp"
+#include "layout_damage.hpp"
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
@@ -192,23 +193,23 @@ public:
     box(FL_FLAT_BOX);
     clip_children(1);
   }
+  void draw() override {
+    tracePaint("body", *this, Fl_Rect(this));
+    Fl_Group::draw();
+  }
   void resize(int X, int Y, int W, int H) override {
-    if (x() == X && y() == Y && w() == W && h() == H) return;
-    if (visible_r() && parent() &&
-        (X > x() || Y > y() || X + W < x() + w() || Y + H < y() + h()))
-      parent()->damage(FL_DAMAGE_ALL, x(), y(), w(), h());
+    const Fl_Rect before(this), after(X, Y, W, H);
+    if (before == after) return;
     Fl_Widget::resize(X, Y, W, H);
     layout();
-    redraw();
+    if (visible_r()) damageLayout(parent(), before, after);
   }
   void layout() {
     const auto place = [this](Fl_Widget *widget, int X, int Y, int W, int H) {
-      if (widget->x() == X && widget->y() == Y && widget->w() == W && widget->h() == H) return;
-      const bool repaint = widget->visible_r();
-      // Repaint from the parent so siblings and gaps in the vacated area are restored.
-      if (repaint) damage(FL_DAMAGE_ALL, widget->x(), widget->y(), widget->w(), widget->h());
+      const Fl_Rect before(widget), after(X, Y, W, H);
+      if (before == after) return;
       widget->resize(X, Y, W, H);
-      if (repaint) damage(FL_DAMAGE_ALL, X, Y, W, H);
+      if (widget->visible_r()) damageLayout(this, before, after);
     };
     int inner = w() - 2 * PAD;
     int tw = std::max(120, std::min(treeW, inner - 320));
@@ -241,10 +242,8 @@ public:
       place(tabs, ex, y(), ew, std::max(TAB_H + 1, top - breadcrumbHeight));
       if (breadcrumb) place(breadcrumb, ex, y() + top - breadcrumbHeight, ew, breadcrumbHeight);
       place(welcome, ex, y(), ew, top);
-      for (int i = 0; i < tabs->children(); ++i)
-        place(tabs->child(i), ex, y() + TAB_H, ew, std::max(1, top - TAB_H - breadcrumbHeight));
       if (hasDocuments) {
-        tabs->show();
+        if (!tabs->visible()) tabs->show();
         if (breadcrumb) breadcrumb->show();
       }
       else welcome->show();
@@ -257,10 +256,14 @@ public:
     place(problems, X, paneY + HEADER_H, inner, std::max(1, ph - HEADER_H));
     if (diagnostics) { header->show(); problems->show(); }
     else { header->hide(); problems->hide(); }
-    for (const auto &[pane, visible] : {std::pair{terminalPane, term}, std::pair{buildPane, build}}) {
-      if (!pane) continue;
-      if (visible) { place(pane, X, paneY, inner, ph); pane->show(); }
-      else pane->hide();
+    if (terminalPane) {
+      // TerminalPanel invalidates its own old and new bounds.
+      if (term) { terminalPane->resize(X, paneY, inner, ph); terminalPane->show(); }
+      else terminalPane->hide();
+    }
+    if (buildPane) {
+      if (build) { place(buildPane, X, paneY, inner, ph); buildPane->show(); }
+      else buildPane->hide();
     }
     problemsButton->value(diagnostics);
     buildButton->value(build);
@@ -317,6 +320,10 @@ private:
 class MainWindow : public Fl_Double_Window {
 public:
   using Fl_Double_Window::Fl_Double_Window;
+  void draw() override {
+    tracePaint("window", *this, Fl_Rect(w(), h()));
+    Fl_Double_Window::draw();
+  }
   int handle(int e) override {
     if (e == FL_SHORTCUT) {
       if (appKey()) return 1;

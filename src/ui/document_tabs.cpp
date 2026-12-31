@@ -1,9 +1,33 @@
 #include "document_tabs.hpp"
 #include "icons.hpp"
+#include "layout_damage.hpp"
 
 #include <FL/Fl.H>
+#include <FL/Fl_Rect.H>
 #include <FL/fl_draw.H>
+#include <algorithm>
 #include <cstdlib>
+
+DocumentTabs::DocumentTabs(int x, int y, int w, int h, int height)
+    : Fl_Tabs(x, y, w, h), stripHeight(height) {}
+
+void DocumentTabs::resize(int x, int y, int w, int h) {
+  if (Fl_Rect(this) == Fl_Rect(x, y, w, h)) return;
+  // These pages fill a fixed-height tab strip's client area. The generic
+  // Fl_Tabs resize would first scale the pages and then require resizing them again.
+  Fl_Widget::resize(x, y, w, h);
+  for (int i = 0; i < children(); ++i) layoutPage(*child(i));
+}
+
+void DocumentTabs::layoutPage(Fl_Widget &page) const {
+  const Fl_Rect bounds(x(), y() + stripHeight, w(), std::max(1, h() - stripHeight));
+  if (Fl_Rect(page) != bounds) page.resize(bounds.x(), bounds.y(), bounds.w(), bounds.h());
+}
+
+void DocumentTabs::draw() {
+  tracePaint("tabs", *this, Fl_Rect(this));
+  Fl_Tabs::draw();
+}
 
 int DocumentTabs::closeWidth() const { return 20; }
 

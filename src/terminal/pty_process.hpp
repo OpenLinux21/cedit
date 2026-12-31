@@ -11,6 +11,7 @@ namespace terminal {
 
 struct TerminalSize {
   int rows = 24, columns = 80, width = 0, height = 0;
+  bool operator==(const TerminalSize &) const = default;
 };
 
 std::filesystem::path userHome();

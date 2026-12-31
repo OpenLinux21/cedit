@@ -32,6 +32,9 @@ public:
   TerminalWidget *activeWidget();
 
 private:
+  void draw() override;
+  static constexpr int toolbarHeight = 28, tabHeight = 28;
+
   struct Page {
     TerminalSession *session;
     TerminalWidget *widget;
@@ -52,7 +55,7 @@ private:
   std::function<void()> onEmpty;
   std::function<bool()> shortcut;
   Fl_Box info{0, 0, 1, 1};
-  DocumentTabs tabs{0, 0, 1, 1};
+  DocumentTabs tabs{0, 0, 1, 1, tabHeight};
   std::array<Fl_Button *, 8> buttons{};
   std::vector<std::unique_ptr<Page>> pages;
   TerminalWidget *closing = nullptr;

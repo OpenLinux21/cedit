@@ -1,6 +1,7 @@
 #include "terminal_panel.hpp"
 
 #include "i18n.hpp"
+#include "layout_damage.hpp"
 
 #include <FL/Fl.H>
 #include <FL/fl_ask.H>
@@ -9,7 +10,6 @@
 namespace terminal {
 namespace {
 
-constexpr int toolbarHeight = 28, tabHeight = 28;
 constexpr std::array<PanelAction, 8> actions{
     PanelAction::New, PanelAction::Shell, PanelAction::Rename, PanelAction::Restart,
     PanelAction::Clear, PanelAction::Collapse, PanelAction::Maximize, PanelAction::Hide};
@@ -30,10 +30,12 @@ TerminalPanel::TerminalPanel(std::function<void(PanelAction)> dispatch, std::fun
   info.align(FL_ALIGN_INSIDE | FL_ALIGN_LEFT | FL_ALIGN_CLIP);
   info.labelsize(13);
   tabs.end();
+  tabs.tab_align(FL_ALIGN_CENTER | FL_ALIGN_CLIP);
   tabs.handle_overflow(Fl_Tabs::OVERFLOW_PULLDOWN);
   tabs.callback([](Fl_Widget *, void *data) { static_cast<TerminalPanel *>(data)->focusPage(); }, this);
   for (size_t i = 0; i < buttons.size(); ++i) {
     auto *button = buttons[i] = new Fl_Button(0, 0, 1, 1, labels[i]);
+    button->align(FL_ALIGN_INSIDE | FL_ALIGN_CLIP);
     button->tooltip(tips[i]);
     button->callback([](Fl_Widget *widget, void *data) {
       auto &self = *static_cast<TerminalPanel *>(data);
@@ -50,7 +52,14 @@ TerminalPanel::~TerminalPanel() {
   for (auto &page : pages) delete page->widget;
 }
 
+void TerminalPanel::draw() {
+  tracePaint("terminal", *this, Fl_Rect(this));
+  Fl_Group::draw();
+}
+
 void TerminalPanel::resize(int x, int y, int w, int h) {
+  const Fl_Rect before(this), after(x, y, w, h);
+  if (before == after) return;
   Fl_Widget::resize(x, y, w, h);
   const std::array<int, 8> widths{30, 30, 76, 76, 64, 30, 30, 30};
   int right = x + w;
@@ -60,8 +69,7 @@ void TerminalPanel::resize(int x, int y, int w, int h) {
   }
   info.resize(x + 4, y, std::max(1, right - x - 8), toolbarHeight);
   tabs.resize(x, y + toolbarHeight, w, std::max(1, h - toolbarHeight));
-  for (const auto &page : pages)
-    page->widget->resize(x, y + toolbarHeight + tabHeight, w, std::max(1, h - toolbarHeight - tabHeight));
+  if (visible_r()) damageLayout(parent(), before, after);
 }
 
 void TerminalPanel::configure(const TerminalSettings &theme, std::string_view language, Fl_Color text,
@@ -106,9 +114,9 @@ std::string TerminalPanel::addSession(const std::filesystem::path &directory, st
       static_cast<TerminalPanel *>(data)->scheduleClose(static_cast<TerminalWidget *>(widget));
   }, this);
   pages.push_back(std::move(owned));
-  tabs.value(page->widget);
-  resize(x(), y(), w(), h());
   page->widget->configure(settings, locale, fg, bg);
+  tabs.layoutPage(*page->widget);
+  tabs.value(page->widget);
   const auto error = page->session->start(settings);
   focusPage();
   return error;

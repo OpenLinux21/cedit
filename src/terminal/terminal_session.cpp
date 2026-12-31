@@ -140,6 +140,7 @@ std::unique_ptr<PtyProcess> TerminalSession::stop() {
 }
 
 void TerminalSession::resize(TerminalSize size) {
+  if (size == dimensions) return;
   if (size.rows != rows() || size.columns != columns()) {
     // Reflow is internal to libvterm and doesn't expose the old-to-new cell map.
     // Scrollback links retain their coordinates; discard annotations on the reflowed grids.

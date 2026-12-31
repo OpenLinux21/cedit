@@ -105,7 +105,12 @@ void TerminalWidget::resize(int x, int y, int w, int h) {
     session.resize({rows, columns, columns * width, rows * height});
   }
   forceRedraw = true;
-  update();
+  if (surface.visible_r()) {
+    // Geometry already invalidates the containing pane. Queue the new grid and
+    // scrollbar damage in the same event instead of painting again on a timer.
+    Fl::remove_timeout(refresh, this);
+    refresh(this);
+  }
 }
 
 void TerminalWidget::resetView() {

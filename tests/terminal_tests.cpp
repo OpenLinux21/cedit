@@ -4,7 +4,7 @@
 #include "widgets.hpp"
 
 #include <FL/Fl.H>
-#include <FL/Fl_Window.H>
+#include <FL/Fl_Double_Window.H>
 #include <chrono>
 #include <csignal>
 #include <fstream>
@@ -164,6 +164,59 @@ void widgets() {
   }
 }
 
+void terminalLayoutDamage() {
+  Fl_Double_Window window(800, 400);
+  window.color(FL_WHITE);
+  Fl_Group transparent(0, 0, window.w(), window.h());
+  transparent.box(FL_NO_BOX);
+  TerminalPanel panel([](PanelAction) {}, [] {}, [] { return false; });
+  panel.color(FL_DARK_BLUE);
+  panel.resize(20, 20, 640, 135);
+  transparent.end();
+  window.end();
+  window.show();
+  TerminalSettings settings;
+  settings.shell = "/bin/sh";
+  settings.arguments = {"-c", "exit 0"};
+  panel.configure(settings, "en_US", FL_WHITE, FL_BLACK, FL_GRAY, FL_DARK_BLUE);
+  check(panel.addSession("/tmp").empty(), "open terminal for resize damage check");
+  for (int frame = 0; frame < 15; ++frame) Fl::wait(0.01);
+
+  const auto chrome = [&] {
+    std::vector<uchar> pixels;
+    for (int y : {20, 170}) {
+      std::unique_ptr<Fl_RGB_Image> image(fl_capture_window(&window, 20, y, 740, 56));
+      check(image && image->d() == 3, "capture terminal toolbar and tabs");
+      const auto rowSize = image->data_w() * image->d();
+      const auto stride = image->ld() ? image->ld() : rowSize;
+      for (int row = 0; row < image->data_h(); ++row) {
+        const auto *start = image->array + row * stride;
+        pixels.insert(pixels.end(), start, start + rowSize);
+      }
+    }
+    return pixels;
+  };
+  const auto original = chrome();
+  panel.resize(100, 170, 660, 195);
+  for (int frame = 0; frame < 8; ++frame) Fl::wait(0.01);
+  const auto moved = chrome();
+  window.redraw();
+  for (int frame = 0; frame < 8; ++frame) Fl::wait(0.01);
+  const auto repainted = chrome();
+  check(original != repainted, "test moves the terminal toolbar and tabs");
+  check(moved == repainted, "moving the terminal repaints both old and new toolbar and tab pixels");
+}
+
+class CountingPage : public Fl_Group {
+public:
+  using Fl_Group::Fl_Group;
+  int resizes = 0;
+  void resize(int x, int y, int w, int h) override {
+    ++resizes;
+    Fl_Group::resize(x, y, w, h);
+  }
+};
+
 void documentLayout() {
   Fl_Window window(800, 400);
   Body body(0, 0, window.w(), window.h());
@@ -172,7 +225,8 @@ void documentLayout() {
   body.treeNew = new Fl_Button(0, 0, 1, 1);
   body.vsplit = new Splitter(true);
   body.hsplit = new Splitter(false);
-  body.tabs = new DocumentTabs(0, 0, 1, 1);
+  auto *tabs = new DocumentTabs(0, 0, 1, 1, TAB_H);
+  body.tabs = tabs;
   body.tabs->end();
   body.welcome = new Fl_Box(0, 0, 1, 1);
   body.header = new Fl_Button(0, 0, 1, 1);
@@ -189,12 +243,20 @@ void documentLayout() {
   body.tabs->begin();
   auto *first = new Fl_Group(0, 0, 1, 1, "README.md");
   first->end();
-  auto *second = new Fl_Group(0, 0, 1, 1, "untitled-1");
+  auto *second = new CountingPage(0, 0, 1, 1, "untitled-1");
   second->end();
   body.tabs->end();
+  tabs->layoutPage(*first);
+  tabs->layoutPage(*second);
   body.tabs->value(second);
   body.layout();
   check(body.tabs->visible() && !body.welcome->visible(), "welcome view cannot cover open document tabs");
+  second->resizes = 0;
+  body.treeW += 24;
+  body.layout();
+  body.layout();
+  check(second->resizes == 1 && second->y() == body.tabs->y() + TAB_H,
+        "a splitter change lays out each tab page once at its final geometry");
 
   body.bottom = BottomPane::Terminal;
   body.layout();
@@ -219,6 +281,7 @@ int main(int argc, char **argv) {
   Fl::lock();
   try {
     if (argc > 1 && std::string_view(argv[1]) == "widgets") {
+      terminalLayoutDamage();
       documentLayout();
       widgets();
       return 0;

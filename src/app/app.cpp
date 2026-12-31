@@ -33,7 +33,7 @@ void App::build() {
   }, this);
   body->tree = new Tree(0, 0, 10, 10);
   body->vsplit = new Splitter(true);
-  body->tabs = new DocumentTabs(0, 0, 100, 100);
+  body->tabs = new DocumentTabs(0, 0, 100, 100, TAB_H);
   auto *tabs = static_cast<DocumentTabs *>(body->tabs);
   tabs->tab_align(FL_ALIGN_CENTER | FL_ALIGN_CLIP | FL_ALIGN_IMAGE_NEXT_TO_TEXT);
   tabs->onContext = [this](Fl_Widget *page) { tabContext(page); };
