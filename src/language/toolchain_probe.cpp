@@ -3,6 +3,7 @@
 #include "child_process.hpp"
 
 #include <clang-c/Index.h>
+#include <uv.h>
 
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,9 @@
 #include <span>
 #include <string_view>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace {
 using namespace std::chrono_literals;
@@ -57,7 +61,21 @@ size_t compilerPosition(const std::vector<std::string> &arguments) {
   return position;
 }
 
-fs::path pathLookup(const std::string &name) {
+bool multilibOption(std::string_view arg) {
+  return arg == "-m16" || arg == "-m32" || arg == "-m64" || arg == "-mx32";
+}
+
+bool executable(const fs::path &path) {
+  std::error_code error;
+  if (!fs::is_regular_file(path, error)) return false;
+#ifdef _WIN32
+  return true;
+#else
+  return access(path.c_str(), X_OK) == 0;
+#endif
+}
+
+fs::path pathLookup(const std::string &name, const fs::path &workingDirectory) {
   const char *environments = std::getenv("PATH");
   if (!environments) return {};
 #ifdef _WIN32
@@ -69,15 +87,11 @@ fs::path pathLookup(const std::string &name) {
   for (size_t begin = 0; begin <= path.size();) {
     const auto end = path.find(separator, begin);
     const auto piece = path.substr(begin, end == std::string_view::npos ? std::string_view::npos : end - begin);
-    std::error_code error;
-    auto directory = fromU8(std::string(piece));
-    if (directory.empty()) directory = fs::current_path(error); // an empty PATH entry means here
-    if (directory.empty()) break;
-    auto candidate = directory / name;
-    if (fs::is_regular_file(candidate, error)) return candidate.lexically_normal();
+    auto candidate = workingDirectory / fromU8(std::string(piece)) / name;
+    if (executable(candidate)) return candidate;
 #ifdef _WIN32
     candidate += ".exe";
-    if (fs::is_regular_file(candidate, error)) return candidate.lexically_normal();
+    if (executable(candidate)) return candidate;
 #endif
     if (end == std::string_view::npos) break;
     begin = end + 1;
@@ -88,13 +102,50 @@ fs::path pathLookup(const std::string &name) {
 fs::path resolveCompiler(const std::string &token, const fs::path &directory) {
   if (token.empty()) return {};
   const auto written = fromU8(token);
-  std::error_code error;
-  if (written.is_absolute()) return fs::is_regular_file(written, error) ? written : fs::path{};
-  if (written.has_parent_path()) {
-    const auto joined = (directory.empty() ? written : directory / written).lexically_normal();
-    return fs::is_regular_file(joined, error) ? joined : fs::path{};
+  if (written.is_absolute() || written.has_parent_path()) {
+    const auto joined = directory / written;
+    return executable(joined) ? joined : fs::path{};
   }
-  return pathLookup(token);
+  return pathLookup(token, directory);
+}
+
+// Only forward options that select the preprocessor's language and toolchain.
+// In particular, never replay project inputs, outputs, plugins or response files.
+std::vector<std::string> probeOptions(const std::vector<std::string> &arguments) {
+  constexpr std::string_view withValue[] = {
+      "--sysroot", "-isysroot", "-target", "--target", "-arch", "-B", "-resource-dir",
+      "--gcc-toolchain", "--gcc-install-dir", "-std", "-stdlib"};
+  constexpr std::string_view joined[] = {
+      "--sysroot=", "-isysroot", "--target=", "-target=", "-B", "-resource-dir=",
+      "--gcc-toolchain=", "--gcc-install-dir=", "-std=", "-stdlib=", "-march=", "-mcpu=",
+      "-mtune=", "-mabi=", "-mfpu=", "-mfloat-abi="};
+  constexpr std::string_view switches[] = {
+      "-ansi", "-mbig-endian", "-mlittle-endian", "--no-default-config",
+      "-nostdinc", "-nostdinc++", "-nostdlibinc", "-nobuiltininc", "-ffreestanding",
+      "-fhosted", "-pthread", "-fexceptions", "-fno-exceptions", "-frtti", "-fno-rtti",
+      "-fshort-wchar", "-fshort-enums"};
+  constexpr std::string_view skipValue[] = {
+      "-x", "-D", "-U", "-I", "-isystem", "-iquote", "-idirafter", "-include", "-imacros",
+      "-o", "-MF", "-MT", "-MQ", "-MJ", "-Xassembler", "-Xlinker"};
+  std::vector<std::string> result;
+  for (size_t i = 1; i < arguments.size(); ++i) {
+    const std::string_view arg = arguments[i];
+    if (arg == "--") break;
+    if (std::ranges::find(skipValue, arg) != std::end(skipValue)) {
+      ++i;
+    } else if (arg == "-specs" || arg == "--specs") {
+      ++i; // specs files can replace the driver's subprocesses
+    } else if (std::ranges::find(withValue, arg) != std::end(withValue)) {
+      if (i + 1 < arguments.size() && !arguments[i + 1].starts_with('@')) {
+        result.push_back(arguments[i]);
+        result.push_back(arguments[++i]);
+      }
+    } else if (multilibOption(arg) || std::ranges::find(switches, arg) != std::end(switches) ||
+               std::ranges::any_of(joined, [&](auto prefix) { return arg.starts_with(prefix); })) {
+      result.push_back(arguments[i]);
+    }
+  }
+  return result;
 }
 
 // Drivers print their implicit configuration on stderr and all predefined
@@ -102,13 +153,16 @@ fs::path resolveCompiler(const std::string &token, const fs::path &directory) {
 // wrapper executes the real compiler with its injected flags, so the answer
 // reflects exactly what a real build would see.
 bool runProbe(const fs::path &compiler, SourceLanguage language, const fs::path &directory,
-              std::string &output, std::string &errors) {
+              const std::vector<std::string> &flags, std::string &output, std::string &errors) {
   ChildProcess child;
   ChildProcess::Options options;
   options.captureErrors = true;
-  const std::vector<std::string> arguments{u8(compiler), "-v", "-E", "-dM", "-x",
-                                           language == SourceLanguage::Cpp ? "c++" : "c",
-                                           nullDevice()};
+  options.processTree = true;
+  options.environment.emplace("LC_ALL", "C");
+  std::vector<std::string> arguments{u8(compiler)};
+  arguments.insert(arguments.end(), flags.begin(), flags.end());
+  arguments.insert(arguments.end(), {"-v", "-E", "-dM", "-x",
+                                     language == SourceLanguage::Cpp ? "c++" : "c", nullDevice()});
   if (!child.start(arguments, directory, options)) return false;
   const auto deadline = std::chrono::steady_clock::now() + 4s;
   output.clear();
@@ -116,11 +170,11 @@ bool runProbe(const fs::path &compiler, SourceLanguage language, const fs::path 
   for (;;) {
     output += child.poll();
     errors += child.takeErrors();
-    if (child.finished()) break;
     if (output.size() + errors.size() > outputLimit || std::chrono::steady_clock::now() >= deadline) {
       child.terminate(true);
       return false;
     }
+    if (child.finished()) break;
     std::this_thread::sleep_for(5ms);
   }
   const auto exit = child.exit();
@@ -129,30 +183,28 @@ bool runProbe(const fs::path &compiler, SourceLanguage language, const fs::path 
 
 // The search list between the gcc-compatible markers is exactly what the
 // driver would search after the command's own include flags.
-std::vector<fs::path> parseIncludes(const std::string &errors, const fs::path &directory) {
-  static constexpr std::string_view begin = "#include <...> search starts here:";
+void parseIncludes(const std::string &errors, const fs::path &directory,
+                   std::vector<fs::path> &system, std::vector<fs::path> &quote) {
+  static constexpr std::string_view quoteStart = "#include \"...\" search starts here:";
+  static constexpr std::string_view systemStart = "#include <...> search starts here:";
   static constexpr std::string_view end = "End of search list.";
   static constexpr std::string_view framework = " (framework directory)";
-  std::vector<fs::path> paths;
-  std::set<fs::path> seen;
-  bool collecting = false;
-  for (size_t position = 0; position < errors.size() && paths.size() < includeLimit;) {
+  std::vector<fs::path> *paths = nullptr;
+  for (size_t position = 0; position < errors.size() && system.size() + quote.size() < includeLimit;) {
     const auto newline = errors.find('\n', position);
     const auto line = trim(std::string_view(errors).substr(
         position, newline == std::string::npos ? std::string_view::npos : newline - position));
     position = newline == std::string::npos ? errors.size() : newline + 1;
-    if (!collecting) {
-      collecting = line == begin;
+    if (line == quoteStart || line == systemStart) {
+      paths = line == quoteStart ? &quote : &system;
       continue;
     }
+    if (!paths) continue;
     if (line == end) break;
     if (line.empty() || line.ends_with(framework)) continue;
-    auto path = fromU8(std::string(line));
-    if (!path.is_absolute()) path = directory / path;
-    path = path.lexically_normal();
-    if (seen.insert(path).second) paths.push_back(std::move(path));
+    const auto path = directory / fromU8(std::string(line));
+    if (std::ranges::find(*paths, path) == paths->end()) paths->push_back(path);
   }
-  return paths;
 }
 
 std::string parseTarget(const std::string &errors) {
@@ -166,6 +218,42 @@ std::string parseTarget(const std::string &errors) {
     const auto triple = trim(line.substr(7));
     if (triple.empty() || triple.find_first_of(" \t") != std::string_view::npos) return {};
     return std::string(triple);
+  }
+  return {};
+}
+
+// GCC reports shell-quoted driver arguments; Clang reports double-quoted
+// frontend arguments. Parse only these two records, without shell expansion.
+std::vector<std::string> driverArguments(const std::string &errors) {
+  const std::string_view text(errors);
+  constexpr std::string_view gccRecord = "COLLECT_GCC_OPTIONS=";
+  for (size_t position = 0; position < text.size();) {
+    const auto newline = text.find('\n', position);
+    auto line = trim(text.substr(position, newline - position));
+    position = newline == text.npos ? text.size() : newline + 1;
+    const bool gcc = line.starts_with(gccRecord);
+    if (gcc) line.remove_prefix(gccRecord.size());
+    else if (!line.starts_with('"') || line.find(" -cc1 ") == line.npos) continue;
+
+    std::vector<std::string> arguments;
+    const char quote = gcc ? '\'' : '"';
+    while (!line.empty()) {
+      std::string argument;
+      bool quoted = false;
+      size_t i = 0;
+      for (; i < line.size(); ++i) {
+        const char ch = line[i];
+        if (ch == quote) quoted = !quoted;
+        else if (!quoted && (ch == ' ' || ch == '\t')) break;
+        else if (ch == '\\' && (!gcc || !quoted) && i + 1 < line.size())
+          argument += line[++i];
+        else argument += ch;
+      }
+      if (quoted) return {};
+      arguments.push_back(std::move(argument));
+      line = trim(line.substr(i));
+    }
+    return arguments;
   }
   return {};
 }
@@ -225,20 +313,22 @@ bool derivedMacro(std::string_view name) {
 
 // Both "-DNAME=..." and the separated "-D" "NAME=..." forms carry the name.
 std::string_view macroName(std::string_view flag) {
-  if (flag.starts_with("-D")) flag.remove_prefix(2);
+  if (flag.starts_with("-D") || flag.starts_with("-U")) flag.remove_prefix(2);
   const auto end = flag.find_first_of("=(");
   return flag.substr(0, end == std::string_view::npos ? flag.size() : end);
 }
 
-bool definesMacro(const std::vector<std::string> &arguments, std::string_view name) {
-  for (size_t i = 0; i < arguments.size(); ++i) {
-    if (arguments[i] == "-D") {
-      if (i + 1 < arguments.size() && macroName(arguments[i + 1]) == name) return true;
-    } else if (arguments[i].rfind("-D", 0) == 0 && macroName(arguments[i]) == name) {
-      return true;
-    }
-  }
-  return false;
+std::vector<std::string> probeEnvironment() {
+  uv_env_item_t *items = nullptr;
+  int count = 0;
+  if (uv_os_environ(&items, &count) != 0) return {};
+  std::vector<std::string> result;
+  result.reserve(count);
+  for (int i = 0; i < count; ++i)
+    result.push_back(std::string(items[i].name) + "=" + items[i].value);
+  uv_os_free_environ(items, count);
+  std::ranges::sort(result);
+  return result;
 }
 
 // gcc defaults and clang defaults disagree (gnu++20 versus gnu++17, for
@@ -342,50 +432,116 @@ void parseDefines(const std::string &output, SourceLanguage language,
 }
 } // namespace
 
-ToolchainProbe::Knowledge ToolchainProbe::probe(const fs::path &compiler, const std::string &token,
-                                                const fs::path &directory,
-                                                SourceLanguage language) const {
+ToolchainProbe::Compiler ToolchainProbe::identify(const std::string &token, const fs::path &directory) {
+  const auto path = resolveCompiler(token, directory);
+  if (path.empty()) return {};
+  uv_fs_t request{};
+  const int status = uv_fs_stat(nullptr, &request, u8(path).c_str(), nullptr);
+  const auto info = request.statbuf;
+  uv_fs_req_cleanup(&request);
+  if (status < 0) return {};
+  return {path, info.st_dev, info.st_ino, info.st_size, info.st_mtim.tv_sec, info.st_mtim.tv_nsec};
+}
+
+ToolchainProbe::Knowledge ToolchainProbe::probe(Compiler compiler, const fs::path &directory,
+                                                SourceLanguage language, const std::vector<std::string> &options) {
   Knowledge entry;
-  entry.token = token;
-  entry.directory = directory;
-  entry.compiler = compiler;
-  entry.probed = true;
+  entry.compiler = std::move(compiler);
+  if (entry.compiler.path.empty()) return entry;
   std::string output, errors;
-  if (!runProbe(compiler, language, directory, output, errors)) return entry;
+  if (!runProbe(entry.compiler.path, language, directory, options, output, errors)) return entry;
   entry.ok = true;
-  entry.includes = parseIncludes(errors, directory);
+  parseIncludes(errors, directory, entry.includes, entry.quoteIncludes);
   entry.target = parseTarget(errors);
   parseDefines(output, language, entry.defines, entry.standard);
+  const auto driver = driverArguments(errors);
+  std::vector<std::string> macroOptions;
+  std::set<std::string> macroNames;
+  for (size_t i = 0; i < driver.size(); ++i) {
+    const auto &flag = driver[i];
+    if (flag == "-nostdinc" || flag == "-nostdinc++" || flag == "-nobuiltininc")
+      entry.searchOptions.push_back(flag);
+    else if (flag == "-nostdsysteminc") entry.searchOptions.push_back("-nostdlibinc");
+    else if (multilibOption(flag)) entry.multilib = flag;
+    else if (flag.starts_with("--sysroot=")) entry.sysroot = flag.substr(10);
+    else if (i + 1 == driver.size()) break;
+    else if (flag == "-triple") entry.target = driver[++i];
+    else if (flag == "--sysroot" || flag == "-isysroot") entry.sysroot = driver[++i];
+    else if (flag == "-include" || flag == "-imacros")
+      entry.forcedIncludes.emplace_back(flag, driver[++i]);
+    else if (flag == "-D" || flag == "-U") {
+      macroOptions.push_back(flag + driver[++i]);
+      macroNames.emplace(macroName(macroOptions.back()));
+    }
+  }
+  // Definitions produced by a forced header (including its include guard)
+  // must come from parsing that header, not from predefining its contents.
+  if (!entry.forcedIncludes.empty()) entry.defines.clear();
+  else std::erase_if(entry.defines, [&](const auto &define) {
+    return macroNames.contains(std::string(macroName(define)));
+  });
+  entry.defines.insert(entry.defines.end(), macroOptions.begin(), macroOptions.end());
   return entry;
 }
 
 std::vector<std::string> ToolchainProbe::implicitFlags(const std::vector<std::string> &arguments,
-                                                       const Knowledge &knowledge) const {
+                                                        const Knowledge &knowledge,
+                                                        const fs::path &directory) const {
   if (!knowledge.ok) return {};
   std::vector<std::string> flags;
+  std::set<fs::path> explicitSystem, explicitQuote;
+  std::set<std::string_view> explicitMacros;
+  std::set<std::pair<std::string, std::string>> explicitForced;
+  bool explicitTarget = false, explicitStandard = false;
+  bool explicitSysroot = false, explicitMultilib = false;
+  for (size_t i = 1; i < arguments.size(); ++i) {
+    const std::string_view arg = arguments[i];
+    if (arg == "--") break;
+    if (arg.starts_with("-D") || arg.starts_with("-U")) {
+      if (arg.size() > 2) explicitMacros.insert(macroName(arg));
+      else if (i + 1 < arguments.size()) explicitMacros.insert(macroName(arguments[++i]));
+      continue;
+    }
+    if ((arg == "-include" || arg == "-imacros") && i + 1 < arguments.size()) {
+      explicitForced.emplace(arg, arguments[++i]);
+      continue;
+    }
+    if (arg.starts_with("-isystem") || arg.starts_with("-idirafter") || arg.starts_with("-iquote")) {
+      const auto option = arg.starts_with("-isystem") ? std::string_view("-isystem") :
+                          arg.starts_with("-idirafter") ? std::string_view("-idirafter") : "-iquote";
+      auto value = arg.substr(option.size());
+      if (value.empty() && i + 1 < arguments.size()) value = arguments[++i];
+      auto &paths = option == "-iquote" ? explicitQuote : explicitSystem;
+      if (!value.empty()) paths.insert((directory / fromU8(std::string(value))).lexically_normal());
+      continue;
+    }
+    explicitTarget |= arg == "-target" || arg == "--target" || arg.starts_with("--target=") ||
+                      arg.starts_with("-target=") || arg == "-arch";
+    explicitStandard |= arg == "-std" || arg.starts_with("-std=") || arg == "-ansi";
+    explicitSysroot |= arg == "--sysroot" || arg.starts_with("--sysroot=") || arg.starts_with("-isysroot");
+    explicitMultilib |= multilibOption(arg);
+  }
   flags.reserve(2 * knowledge.includes.size() + knowledge.defines.size() + 3);
-  // -isystem keeps project -I directories ahead of the toolchain's own paths.
-  for (const auto &include : knowledge.includes) {
-    bool duplicate = false;
-    for (size_t i = 0; i + 1 < arguments.size(); ++i)
-      if (arguments[i] == "-isystem" && fromU8(arguments[i + 1]) == include) {
-        duplicate = true;
-        break;
-      }
-    if (!duplicate) {
-      flags.push_back("-isystem");
+  const auto appendIncludes = [&](const auto &paths, const auto &explicitPaths, const char *option) {
+    for (const auto &include : paths) {
+      if (explicitPaths.contains(include.lexically_normal())) continue;
+      flags.push_back(option);
       flags.push_back(u8(include));
     }
-  }
+  };
+  appendIncludes(knowledge.quoteIncludes, explicitQuote, "-iquote");
+  appendIncludes(knowledge.includes, explicitSystem, "-isystem");
   for (const auto &define : knowledge.defines)
-    if (!definesMacro(arguments, macroName(define))) flags.push_back(define);
-  bool explicitTarget = false, explicitStandard = false;
-  for (const auto &argument : arguments) {
-    explicitTarget |= argument == "-target" || argument == "--target" ||
-                      argument.rfind("--target=", 0) == 0 || argument == "-m32" ||
-                      argument == "-m64" || argument == "-arch";
-    explicitStandard |= argument == "-std" || argument.rfind("-std=", 0) == 0 || argument == "-ansi";
+    if (!explicitMacros.contains(macroName(define))) flags.push_back(define);
+  for (const auto &[option, path] : knowledge.forcedIncludes) {
+    if (explicitForced.contains({option, path})) continue;
+    flags.push_back(option);
+    flags.push_back(path);
   }
+  for (const auto &option : knowledge.searchOptions)
+    if (std::ranges::find(arguments, option) == arguments.end()) flags.push_back(option);
+  if (!knowledge.sysroot.empty() && !explicitSysroot) flags.push_back("--sysroot=" + knowledge.sysroot);
+  if (!knowledge.multilib.empty() && !explicitMultilib) flags.push_back(knowledge.multilib);
   if (!knowledge.target.empty() && !explicitTarget) {
     flags.push_back("-target");
     flags.push_back(knowledge.target);
@@ -394,38 +550,41 @@ std::vector<std::string> ToolchainProbe::implicitFlags(const std::vector<std::st
   return flags;
 }
 
-std::vector<std::string> ToolchainProbe::implicitArguments(const std::vector<std::string> &arguments,
-                                                           SourceLanguage language,
-                                                           const fs::path &directory) {
-  if (language == SourceLanguage::None) return {};
-  const auto position = compilerPosition(arguments);
-  if (position >= arguments.size() || microsoftDriver(baseName(arguments[position]))) return {};
-  const auto &token = arguments[position];
-  const auto compiler = resolveCompiler(token, directory);
-  if (compiler.empty()) return {};
-  std::error_code error;
-  const auto size = fs::file_size(compiler, error);
-  if (error) return {};
-  const auto mtime = fs::last_write_time(compiler, error);
-  if (error) return {};
-  auto &entry = cache[{compiler, language}];
-  if (!entry.probed || entry.size != size || entry.mtime != mtime) {
-    entry = probe(compiler, token, directory, language);
-    entry.size = size;
-    entry.mtime = mtime;
+void ToolchainProbe::removeLaunchers(std::vector<std::string> &arguments) {
+  arguments.erase(arguments.begin(), arguments.begin() + compilerPosition(arguments));
+}
+
+void ToolchainProbe::augment(std::vector<std::string> &arguments, SourceLanguage language,
+                              const fs::path &directory) {
+  if (arguments.empty() || language == SourceLanguage::None ||
+      microsoftDriver(baseName(arguments.front()))) return;
+  Key key{arguments.front(), directory, language, probeOptions(arguments)};
+  auto item = cache.find(key);
+  if (item == cache.end()) {
+    auto knowledge = probe(identify(arguments.front(), directory), directory, language, std::get<3>(key));
+    item = cache.emplace(std::move(key), std::move(knowledge)).first;
   }
-  return implicitFlags(arguments, entry);
+  const auto &entry = item->second;
+  if (!entry.compiler.path.empty()) arguments.front() = u8(entry.compiler.path);
+  const auto flags = implicitFlags(arguments, entry, directory);
+  arguments.insert(std::ranges::find(arguments, "--"), flags.begin(), flags.end());
 }
 
 bool ToolchainProbe::expired() {
+  auto current = probeEnvironment();
+  if (current != environment) {
+    environment = std::move(current);
+    const bool hadEntries = !cache.empty();
+    cache.clear();
+    return hadEntries;
+  }
   bool expired = false;
+  std::map<std::pair<std::string, fs::path>, Compiler> compilers;
   for (auto item = cache.begin(); item != cache.end();) {
-    const auto &entry = item->second;
-    std::error_code error;
-    const auto size = fs::file_size(entry.compiler, error);
-    const auto mtime = error ? fs::file_time_type{} : fs::last_write_time(entry.compiler, error);
-    if (error || size != entry.size || mtime != entry.mtime ||
-        resolveCompiler(entry.token, entry.directory) != entry.compiler) {
+    const auto &[token, directory, language, options] = item->first;
+    auto [compiler, added] = compilers.try_emplace({token, directory});
+    if (added) compiler->second = identify(token, directory);
+    if (compiler->second != item->second.compiler) {
       item = cache.erase(item);
       expired = true;
     } else {

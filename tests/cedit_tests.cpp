@@ -347,7 +347,9 @@ struct AnalysisFixture {
     while (!styles || !diagnostics) {
       {
         std::unique_lock lock(mutex);
-        require(signal.wait_until(lock, deadline, [this] { return signals > 0; }), "analysis timed out");
+        if (!signal.wait_until(lock, deadline, [this] { return signals > 0; }))
+          throw std::runtime_error("analysis timed out for document " + std::to_string(id) +
+                                   " revision " + std::to_string(revision));
         signals = 0;
       }
       for (auto &item : analysis.take()) {
@@ -523,7 +525,7 @@ void databaseTest(const fs::path &root) {
   }
 }
 
-void toolchainTest(const fs::path &root, const fs::path &compiler) {
+void toolchainTest(const fs::path &root, const fs::path &compiler, const std::string &shell) {
   // A compiler wrapper, the way Nix builds them: a script that executes the
   // real compiler with flags a compilation database never shows. In-process
   // parsing only sees the database, so the probe must recover the injected
@@ -535,8 +537,9 @@ void toolchainTest(const fs::path &root, const fs::path &compiler) {
   const auto include = workspace / "sdk";
   const auto source = workspace / "app.cpp";
   write(include / "wrapped.h", "#define WRAP_SDK 7\n");
+  const auto shebang = "#!" + shell + "\n";
   const auto writeWrapper = [&](const std::string &layer) {
-    write(wrapper, "#!/bin/sh\nexec '" + u8(compiler) + "' -isystem '" + u8(include) +
+    write(wrapper, shebang + "exec '" + u8(compiler) + "' -isystem '" + u8(include) +
                        "' -DWRAPPER_LAYER=" + layer + " \"$@\"\n");
     std::error_code error;
     fs::permissions(wrapper, fs::perms::owner_all | fs::perms::group_exec | fs::perms::others_exec,
@@ -545,8 +548,9 @@ void toolchainTest(const fs::path &root, const fs::path &compiler) {
   };
   writeWrapper("1");
   const auto text = [](const std::string &layer) {
-    return "#include <stddef.h>\n#include <wrapped.h>\n#if WRAPPER_LAYER != " + layer +
-           "\n#error wrong wrapper layer\n#endif\nstatic_assert(WRAP_SDK == 7, \"wrapped\");\n";
+    return "#include <stddef.h>\n#include <vector>\n#include <wrapped.h>\n#if WRAPPER_LAYER != " + layer +
+           "\n#error wrong wrapper layer\n#endif\nstatic_assert(WRAP_SDK == 7, \"wrapped\");\n"
+           "std::vector<int> values;\n";
   };
   const nlohmann::json command = {
       {"directory", u8(workspace)}, {"file", u8(source)},
@@ -589,7 +593,7 @@ void toolchainTest(const fs::path &root, const fs::path &compiler) {
   const auto bare = root / "bare";
   write(bare / "sdk" / "only.h", "#define BARE_ONLY 3\n");
   write(bare / "bin" / "clang++",
-        "#!/bin/sh\nexec '" + u8(compiler) + "' -isystem '" + u8(bare / "sdk") +
+        shebang + "exec '" + u8(compiler) + "' -isystem '" + u8(bare / "sdk") +
             "' -DBARE_LAYER=1 \"$@\"\n");
   std::error_code permissionError;
   fs::permissions(bare / "bin" / "clang++",
@@ -603,8 +607,12 @@ void toolchainTest(const fs::path &root, const fs::path &compiler) {
       {"directory", u8(bare)}, {"file", u8(bareSource)},
       {"arguments", {"clang++", "-c", u8(bareSource)}}};
   write(bare / "build" / "compile_commands.json", nlohmann::json::array({bareCommand}).dump());
-  const char *search = std::getenv("PATH");
-  environment("PATH", fs::path(u8(bare / "bin") + ":" + (search ? search : "")));
+  const char *path = std::getenv("PATH");
+  const std::string search = path ? path : "";
+  // A ccache masquerade found by CMake must keep finding the real compiler
+  // when this test prepends another clang++ to PATH.
+  if (!search.empty() && !std::getenv("CCACHE_PATH")) environment("CCACHE_PATH", fs::path(search));
+  environment("PATH", fs::path(u8(bare / "bin") + ":" + search));
   fixture.analysis.workspace(bare, bare / "build");
   fixture.analysis.analyze({2, 1, bareSource, SourceLanguage::Cpp, bareText});
   for (const auto &result : fixture.wait(2, 1)) {
@@ -634,6 +642,76 @@ void toolchainTest(const fs::path &root, const fs::path &compiler) {
   for (const auto &result : fixture.wait(3, 1))
     if (result.hasStyles)
       require(!result.styles.empty(), "an unresolvable compiler keeps editing alive");
+
+  const auto custom = root / "custom";
+  const auto driver = custom / "bin" / "toolchain-cxx";
+  const auto trace = custom / "probes";
+  const auto first = custom / "first.cpp", second = custom / "second.cpp",
+             same = custom / "same-context.cpp";
+  const auto sdk = custom / "SDK #1", other = custom / "SDK #2";
+  const auto forced = custom / "forced header.h";
+  write(sdk / "first.h", "#define SDK_VALUE 11\n");
+  write(other / "second.h", "#define SDK_VALUE 22\n#define AFTER_REFRESH 22\n");
+  write(forced, "#ifndef CEDIT_FORCED_HEADER\n#define CEDIT_FORCED_HEADER\n"
+                "constexpr int forced_value = 5;\n#endif\n");
+  write(driver, shebang + "printf 'probe\\n' >> '" + u8(trace) + "'\n"
+                "sdk=$CEDIT_TEST_SDK\nfor flag do\n"
+                "  case \"$flag\" in --sysroot=*) sdk=${flag#--sysroot=} ;; esac\n"
+                "done\nexec '" + u8(compiler) + "' -DWRAPPER_DEFAULT=1 -isystem \"$sdk\" "
+                "-include '" + u8(forced) + "' \"$@\"\n");
+  fs::permissions(driver, fs::perms::owner_all);
+  const auto entry = [&](const fs::path &file, bool customSysroot) {
+    std::vector<std::string> arguments{u8(driver), customSysroot ? "-std=c++20" : "-std=c++17",
+                                       "-U", "WRAPPER_DEFAULT", "-c", u8(file)};
+    if (customSysroot) arguments.push_back("--sysroot=" + u8(other));
+    return nlohmann::json{{"directory", u8(custom)}, {"file", u8(file)}, {"arguments", arguments}};
+  };
+  write(custom / "compile_commands.json", nlohmann::json::array({
+      entry(first, false), entry(second, true), entry(same, false)}).dump());
+  const auto check = [&](int id, unsigned long revision, const fs::path &file,
+                         const std::string &name, int value, bool cxx20) {
+    const auto text = "#include <" + name + ">\n#ifdef WRAPPER_DEFAULT\n"
+                      "#error explicit undefinition ignored\n#endif\n#if __cplusplus " +
+                      (cxx20 ? "<" : ">=") + " 202002L\n#error wrong standard\n#endif\n"
+                      "static_assert(SDK_VALUE == " + std::to_string(value) + " && forced_value == 5);\n";
+    fixture.analysis.analyze({id, revision, file, SourceLanguage::Cpp, text});
+    for (const auto &result : fixture.wait(id, revision)) {
+      if (result.hasStyles) {
+        require(result.styles.compare(text.find("SDK_VALUE"), 9, std::string(9, Macro)) == 0,
+                "libclang sees the SDK header from the active wrapper environment");
+      } else {
+        require(result.status == AnalysisStatus::Ready &&
+                    std::none_of(result.diagnostics.begin(), result.diagnostics.end(),
+                                 [](const auto &diag) { return diag.level == Level::Error; }),
+                "clangd preserves explicit macro and standard options with wrapper flags");
+      }
+    }
+  };
+  const auto probes = [&] {
+    std::ifstream input(trace);
+    return std::count(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>(), '\n');
+  };
+  environment("CEDIT_TEST_SDK", sdk);
+  fixture.analysis.workspace(custom, {});
+  check(4, 1, first, "first.h", 11, false);
+  const std::string idleText =
+      "#if __has_include(<second.h>)\n#include <second.h>\nstatic_assert(AFTER_REFRESH == 22);\n"
+      "#else\n#include <first.h>\nstatic_assert(SDK_VALUE == 11);\n#endif\n";
+  fixture.analysis.analyze({6, 1, same, SourceLanguage::Cpp, idleText});
+  fixture.wait(6, 1);
+  require(probes() == 1, "an unchanged toolchain context reuses its probe");
+  check(5, 1, second, "second.h", 22, true);
+  require(probes() == 2, "distinct sysroot and standard options select a separate probe");
+  environment("CEDIT_TEST_SDK", other);
+  for (const auto &result : fixture.wait(6, 1)) {
+    if (result.hasStyles)
+      require(result.styles.compare(idleText.find("AFTER_REFRESH"), 13, std::string(13, Macro)) == 0,
+              "an open buffer refreshes on environment change without a new edit");
+    else
+      require(result.status == AnalysisStatus::Ready && result.diagnostics.empty(),
+              "clangd refreshes open-buffer diagnostics on environment change");
+  }
+  check(4, 2, first, "second.h", 22, false);
 }
 
 std::vector<project::Event> waitForJob(project::Jobs &jobs, std::function<void(const project::Event &)> onEvent = {}) {
@@ -894,7 +972,7 @@ int main(int argc, char **argv) {
     else if (test == "document") documentStateTest();
     else if (test == "project") projectTest(directory.root);
     else if (test == "database") databaseTest(directory.root);
-    else if (test == "toolchain" && argc == 3) toolchainTest(directory.root, fromU8(argv[2]));
+    else if (test == "toolchain" && argc == 4) toolchainTest(directory.root, fromU8(argv[2]), argv[3]);
     else if (test == "bear") bearTest(directory.root);
     else if (test == "debug" && argc == 4) debugTest(directory.root, fromU8(argv[2]), fromU8(argv[3]));
     else if (test == "language" || test == "missing-clangd") languageTest(directory.root, test == "language");

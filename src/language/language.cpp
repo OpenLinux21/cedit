@@ -158,9 +158,11 @@ struct LanguageAnalysis::State {
       if (snapshot && snapshot->language == SourceLanguage::None)
         snapshot.reset();
       bool refreshed = false;
-      if (snapshot) refreshed = database.refresh(snapshot->path);
+      const bool periodic = Clock::now() >= nextCheck;
+      if (snapshot || definition || periodic) refreshed = database.refreshToolchain();
+      if (snapshot) refreshed = database.refresh(snapshot->path) || refreshed;
       if (definition) refreshed = database.refresh(definition->snapshot.path) || refreshed;
-      if (Clock::now() >= nextCheck) {
+      if (periodic) {
         nextCheck = Clock::now() + 750ms;
         for (const auto &[id, source] : open)
           refreshed = database.refresh(source.path) || refreshed;

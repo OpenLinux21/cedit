@@ -9,7 +9,7 @@ add_executable(cedit)
 target_link_libraries(cedit_files PRIVATE fltk::fltk)
 target_link_libraries(cedit_process PUBLIC cedit_files PRIVATE ${CEDIT_UV})
 target_link_libraries(cedit_language PUBLIC cedit_files
-    PRIVATE cedit_process Threads::Threads libclang nlohmann_json::nlohmann_json)
+    PRIVATE cedit_process Threads::Threads libclang nlohmann_json::nlohmann_json ${CEDIT_UV})
 target_link_libraries(cedit_support PUBLIC cedit_language cedit_project fltk::fltk
     PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(cedit PRIVATE cedit_support cedit_debug)

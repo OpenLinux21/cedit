@@ -23,7 +23,8 @@ class CompilationIndex {
 public:
   void workspace(fs::path root, fs::path directory, std::string configuration);
   bool refresh(const fs::path &source);
-  std::optional<CompileCommand> command(const fs::path &source) const;
+  bool refreshToolchain();
+  std::optional<CompileCommand> command(const fs::path &source);
   void recordIncludes(const fs::path &source, const std::vector<fs::path> &files);
 
 private:
@@ -31,8 +32,8 @@ private:
     fs::file_time_type mtime{};
     std::uintmax_t size = 0;
     bool loaded = false;
-    bool outdated = false; // probed toolchain knowledge changed; reload even when the file stamp matches
     std::map<fs::path, CompileCommand> commands;
+    std::map<fs::path, CompileCommand> prepared;
     std::multimap<fs::path, fs::path> stems, directories;
     std::map<fs::path, std::set<fs::path>> owners, includes;
   };

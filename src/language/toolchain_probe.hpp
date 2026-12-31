@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -15,36 +16,41 @@
 // executing it, so those arguments stay invisible and system headers fail to
 // resolve, cascading into diagnostics for unrelated code. ToolchainProbe asks
 // the driver itself the way clangd's --query-driver does, converts the answer
-// into flags appended to the compile command, and caches one result per
-// compiler and language, refreshing it when the toolchain or the environment
-// changes. Use from one thread (the language worker).
+// into flags added to the compile command. Use from one thread (the language worker).
 class ToolchainProbe {
 public:
-  // `arguments` is the compile command as stored in the database. Returns the
-  // flags to append to it; empty when the compiler cannot be queried.
-  std::vector<std::string> implicitArguments(const std::vector<std::string> &arguments,
-                                             SourceLanguage language, const fs::path &directory);
-  // Forgets cached knowledge whose compiler changed on disk or whose command
-  // line token now resolves to another binary, and reports whether any did.
+  static void removeLaunchers(std::vector<std::string> &arguments);
+  void augment(std::vector<std::string> &arguments, SourceLanguage language, const fs::path &directory);
+  // Check for environment and compiler changes before using cached commands.
   bool expired();
-  // The workspace changed; start over.
   void clear();
 
 private:
-  struct Knowledge {
-    std::string token;            // compiler as written in the command
-    fs::path directory, compiler; // probe working directory and resolved compiler
-    std::uintmax_t size = 0;
-    fs::file_time_type mtime{};
-    bool probed = false, ok = false;
-    std::vector<fs::path> includes;
-    std::vector<std::string> defines;
-    std::string target, standard;
-  };
-  Knowledge probe(const fs::path &compiler, const std::string &token, const fs::path &directory,
-                  SourceLanguage language) const;
-  std::vector<std::string> implicitFlags(const std::vector<std::string> &arguments,
-                                         const Knowledge &knowledge) const;
+  using Key = std::tuple<std::string, fs::path, SourceLanguage, std::vector<std::string>>;
+  struct Compiler {
+    fs::path path;
+    std::uint64_t device = 0, inode = 0, size = 0;
+    std::int64_t modifiedSeconds = 0, modifiedNanoseconds = 0;
 
-  std::map<std::pair<fs::path, SourceLanguage>, Knowledge> cache;
+    bool operator==(const Compiler &) const = default;
+  };
+  struct Knowledge {
+    Compiler compiler;
+    bool ok = false;
+    std::vector<fs::path> includes;
+    std::vector<fs::path> quoteIncludes;
+    std::vector<std::string> defines;
+    std::vector<std::pair<std::string, std::string>> forcedIncludes;
+    std::vector<std::string> searchOptions;
+    std::string target, standard;
+    std::string sysroot, multilib;
+  };
+  static Compiler identify(const std::string &token, const fs::path &directory);
+  static Knowledge probe(Compiler compiler, const fs::path &directory, SourceLanguage language,
+                         const std::vector<std::string> &options);
+  std::vector<std::string> implicitFlags(const std::vector<std::string> &arguments,
+                                         const Knowledge &knowledge, const fs::path &directory) const;
+
+  std::vector<std::string> environment;
+  std::map<Key, Knowledge> cache;
 };

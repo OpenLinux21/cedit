@@ -21,6 +21,13 @@ bool header(const fs::path &path) {
          extension == ".inl";
 }
 
+SourceLanguage explicitLanguage(std::string_view spelling) {
+  if (spelling == "c++" || spelling == "c++-header" || spelling == "c++-cpp-output" ||
+      spelling == "c++-module") return SourceLanguage::Cpp;
+  if (spelling == "c" || spelling == "c-header" || spelling == "cpp-output") return SourceLanguage::C;
+  return SourceLanguage::None;
+}
+
 fs::path nearestDatabase(const fs::path &source, const fs::path &root) {
   std::error_code error;
   for (auto directory = source.parent_path(); !directory.empty(); directory = directory.parent_path()) {
@@ -34,7 +41,7 @@ fs::path nearestDatabase(const fs::path &source, const fs::path &root) {
   return {};
 }
 
-CompileCommand readCommand(CXCompileCommand command, const fs::path &database, ToolchainProbe &probe) {
+CompileCommand readCommand(CXCompileCommand command, const fs::path &database) {
   const auto directory = (database / fromU8(copy(clang_CompileCommand_getDirectory(command)))).lexically_normal();
   const auto source = (directory / fromU8(copy(clang_CompileCommand_getFilename(command)))).lexically_normal();
   CompileCommand result{directory, source, {}, sourceLanguage(source)};
@@ -51,23 +58,20 @@ CompileCommand readCommand(CXCompileCommand command, const fs::path &database, T
         arg.rfind("/clang:-fplugin", 0) == 0 || arg.rfind("/clang:-Xclang", 0) == 0 ||
         (!arg.empty() && arg.front() == '@'))
       continue;
-    if (arg == "-x" && i + 1 < count) {
-      const auto language = copy(clang_CompileCommand_getArg(command, i + 1));
-      if (language.rfind("c++", 0) == 0) result.language = SourceLanguage::Cpp;
-      if (language == "c" || language == "c-header") result.language = SourceLanguage::C;
+    if (arg.rfind("-x", 0) == 0) {
+      const auto language = arg.size() > 2 ? arg.substr(2) :
+          i + 1 < count ? copy(clang_CompileCommand_getArg(command, i + 1)) : "";
+      const auto mode = explicitLanguage(language);
+      if (mode != SourceLanguage::None) result.language = mode;
+      else if (language == "none") result.language = sourceLanguage(source);
     }
     result.arguments.push_back(std::move(arg));
   }
+  ToolchainProbe::removeLaunchers(result.arguments);
   if (!result.arguments.empty()) {
     auto &compiler = result.arguments.front();
     const auto path = fromU8(compiler);
-    if (path.has_parent_path() && path.is_relative()) compiler = u8((directory / path).lexically_normal());
-    result.arguments.insert(result.arguments.begin() + 1, "--no-default-config");
-    // The driver injects what the database does not carry: system include
-    // paths, macros, target and standard. Appending keeps the command's own
-    // -I and -D flags ahead of the toolchain defaults.
-    const auto implicit = probe.implicitArguments(result.arguments, result.language, directory);
-    result.arguments.insert(result.arguments.end(), implicit.begin(), implicit.end());
+    if (path.has_parent_path() && path.is_relative()) compiler = u8(directory / path);
   }
   return result;
 }
@@ -89,6 +93,9 @@ CompileCommand forHeader(CompileCommand command, const fs::path &headerPath) {
       ++i;
       continue;
     }
+    if (arg.starts_with("-x") &&
+        (arg.substr(2) == "none" || explicitLanguage(std::string_view(arg).substr(2)) != SourceLanguage::None))
+      continue;
     if (arg == "/TP" || arg == "/TC" || arg.rfind("/Tp", 0) == 0 || arg.rfind("/Tc", 0) == 0)
       continue;
     if ((command.directory / fromU8(arg)).lexically_normal() != command.source) args.push_back(arg);
@@ -138,12 +145,6 @@ void CompilationIndex::workspace(fs::path rootPath, fs::path directory, std::str
 
 bool CompilationIndex::refresh(const fs::path &source) {
   if (source.empty()) return false;
-  // A changed compiler or environment invalidates the implicit arguments of
-  // every command. Mark the databases for reload but keep their loaded state,
-  // which the removal detection below depends on, and keep the previous
-  // commands so unchanged results do not trigger reparses.
-  if (probe.expired())
-    for (auto &item : databases) item.second.outdated = true;
   auto directory = overrideDirectory.empty() ? nearestDatabase(source, root) : overrideDirectory;
   const auto previous = sources.find(source);
   const bool switched = previous != sources.end() && previous->second != directory;
@@ -161,7 +162,7 @@ bool CompilationIndex::refresh(const fs::path &source) {
   }
   const auto size = fs::file_size(file, error);
   if (error || size > 128 * 1024 * 1024) return switched;
-  if (cache.loaded && !cache.outdated && cache.size == size && cache.mtime == mtime) return switched;
+  if (cache.loaded && cache.size == size && cache.mtime == mtime) return switched;
 
   CXCompilationDatabase_Error failure{};
   const auto input = clang_CompilationDatabase_fromDirectory(u8(directory).c_str(), &failure);
@@ -173,7 +174,7 @@ bool CompilationIndex::refresh(const fs::path &source) {
   const auto commands = clang_CompilationDatabase_getAllCompileCommands(input);
   const auto count = clang_CompileCommands_getSize(commands);
   for (unsigned i = 0; i < count; ++i) {
-    auto command = readCommand(clang_CompileCommands_getCommand(commands, i), directory, probe);
+    auto command = readCommand(clang_CompileCommands_getCommand(commands, i), directory);
     if (command.arguments.empty()) continue;
     const auto path = command.source;
     const auto previousCommand = next.commands.find(path);
@@ -197,20 +198,37 @@ bool CompilationIndex::refresh(const fs::path &source) {
     cache.mtime = mtime;
     cache.size = size;
     cache.loaded = true;
-    cache.outdated = false;
   }
   return changed || switched;
 }
 
-std::optional<CompileCommand> CompilationIndex::command(const fs::path &source) const {
+bool CompilationIndex::refreshToolchain() {
+  if (!probe.expired()) return false;
+  for (auto &[directory, database] : databases) database.prepared.clear();
+  return true;
+}
+
+std::optional<CompileCommand> CompilationIndex::command(const fs::path &source) {
   const auto directory = sources.find(source);
   if (directory == sources.end()) return {};
   const auto database = databases.find(directory->second);
   if (database == databases.end()) return {};
-  const auto &cache = database->second;
+  auto &cache = database->second;
+  const auto withToolchain = [&](const CompileCommand &command) -> const CompileCommand & {
+    auto [item, added] = cache.prepared.try_emplace(command.source, command);
+    auto &prepared = item->second;
+    if (added) {
+      probe.augment(prepared.arguments, prepared.language, prepared.directory);
+      // The parsers receive the discovered settings directly. Keep them from
+      // loading another copy of a driver configuration at parse time.
+      if (std::ranges::find(prepared.arguments, "--no-default-config") == prepared.arguments.end())
+        prepared.arguments.insert(prepared.arguments.begin() + 1, "--no-default-config");
+    }
+    return prepared;
+  };
   const auto file = source.lexically_normal();
   const auto exact = cache.commands.find(file);
-  if (exact != cache.commands.end()) return exact->second;
+  if (exact != cache.commands.end()) return withToolchain(exact->second);
   if (!header(file)) return {};
 
   fs::path best;
@@ -235,7 +253,7 @@ std::optional<CompileCommand> CompilationIndex::command(const fs::path &source) 
     for (auto item = begin; item != end; ++item) consider(item->second);
   }
   if (best.empty()) return {};
-  return forHeader(cache.commands.at(best), file);
+  return forHeader(withToolchain(cache.commands.at(best)), file);
 }
 
 void CompilationIndex::recordIncludes(const fs::path &source, const std::vector<fs::path> &files) {
